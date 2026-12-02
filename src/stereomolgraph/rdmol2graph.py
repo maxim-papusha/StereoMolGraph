@@ -333,10 +333,14 @@ class RDMol2StereoMolGraph:
             elif rd_bond_stereo in (
                 Chem.BondStereo.STEREOZ,
                 Chem.BondStereo.STEREOE,
+                Chem.BondStereo.STEREOCIS,
+                Chem.BondStereo.STEREOTRANS,
             ):
                 invert = {
                     Chem.BondStereo.STEREOZ: False,
                     Chem.BondStereo.STEREOE: True,
+                    Chem.BondStereo.STEREOCIS: False,
+                    Chem.BondStereo.STEREOTRANS: True,
                 }[rd_bond_stereo]
 
                 begin_stereo_atom: int
