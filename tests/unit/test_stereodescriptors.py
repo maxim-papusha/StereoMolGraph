@@ -6,6 +6,7 @@ import pytest
 
 from stereomolgraph.coords import Geometry, are_planar
 from stereomolgraph.stereodescriptors import (
+    AtropBond,
     PlanarBond,
     Tetrahedral,
     TrigonalBipyramidal,
@@ -151,3 +152,15 @@ class TestPlanarBond:
         stereo3 = PlanarBond((1, 0, 2, 3, 5, 4), None)
         stereo4 = PlanarBond((5, 4, 3, 2, 1, 0), None)
         assert stereo3 == stereo4
+
+
+class TestAtropBond:
+    def test_equality(self):
+        stereo = AtropBond((0, 1, 2, 3, 4, 5), 1)
+        assert stereo == AtropBond((5, 4, 3, 2, 1, 0), 1)  # C2 rotation
+        assert stereo != AtropBond((4, 5, 3, 2, 1, 0), 1)  # mirror image
+
+    def test_get_isomers(self):
+        stereo = AtropBond((0, 1, 2, 3, 4, 5), None)
+        assert len(stereo.get_isomers()) == 2
+
