@@ -360,3 +360,17 @@ class TestRDKitConversion:
         assert smg.bond_stereo
         for bond_stereo in smg.bond_stereo.values():
             assert bond_stereo.parity is not None
+
+    @pytest.mark.parametrize(
+        ("smiles", "held"),
+        [
+            ("C1=CCCCC1", True),  # cyclohexene
+            ("C1=CCCCCC1", True),  # cycloheptene
+            ("C1=CCCCCCC1", False),  # cyclooctene
+        ],
+    )
+    def test_ring_double_bond_held_cis(self, smiles, held):
+        rdmol = rdkit.Chem.AddHs(rdkit.Chem.MolFromSmiles(smiles))
+        smg = RDMol2StereoMolGraph(resonance=True, lone_pair_stereo=True)(rdmol)
+        parity = smg.bond_stereo[frozenset((0, 1))].parity
+        assert (parity is not None) == held
