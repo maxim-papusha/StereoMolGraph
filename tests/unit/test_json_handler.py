@@ -12,7 +12,7 @@ from stereomolgraph import (
 from stereomolgraph.coords import Geometry
 from stereomolgraph.experimental import JSONHandler
 from stereomolgraph.graphs.crg import Change
-from stereomolgraph.stereodescriptors import RigidBond33, PlanarBond, Tetrahedral
+from stereomolgraph.stereodescriptors import Allene, PlanarBond, RigidBond33, Tetrahedral
 
 
 def _build_sample_molgraph() -> MolGraph:
@@ -93,6 +93,26 @@ def test_json_roundtrip_stereo_molgraph(
 
     assert isinstance(deserialized, StereoMolGraph)
     assert deserialized == sample_stereo_molgraph
+
+
+def test_json_roundtrip_allene_with_implicit_hydrogen() -> None:
+    smg = StereoMolGraph()
+    for atom, symbol in enumerate(("C", "C", "C", "F", "Br", "I")):
+        smg.add_atom(atom, symbol)
+    for bond in ((0, 1), (0, 2), (1, 3), (2, 4), (2, 5)):
+        smg.add_bond(*bond)
+    stereo = Allene((0, 1, 2, 3, None, 4, 5), 1)
+    smg.set_atom_stereo(stereo)
+
+    serialized = JSONHandler.json_serialize(smg)
+    deserialized = JSONHandler.json_deserialize(serialized)
+
+    assert isinstance(deserialized, StereoMolGraph)
+    assert deserialized == smg
+    restored = deserialized.get_atom_stereo(0)
+    assert isinstance(restored, Allene)
+    assert restored.atoms == stereo.atoms
+    assert restored.parity == stereo.parity
 
 
 def test_json_roundtrip_planar_bond_with_null_atoms(
