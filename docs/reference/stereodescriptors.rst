@@ -16,6 +16,18 @@ Stereodescriptor assignments depend critically on the input order of ligand atom
 **Permutation Invariance**  
 Within their defined symmetry group, stereodescriptors are invariant to permitted atom permutations.
 
+``ISOMERIZATIONS`` lists one index reordering per alternative ligand arrangement
+up to symmetry and mirroring. For example, an entry can select a different
+axial pair. The reference arrangement is implicit, and ``PERMUTATION_GROUP``
+lists orderings that preserve a configuration.
+
+``get_isomers()`` combines the reference and alternative arrangements with the
+mirror partners supplied by ``inversion``. It preserves defined input parity and
+uses ``1`` for undefined chiral descriptors or ``0`` for undefined achiral ones.
+Repeated ligands may collapse distinct arrangements into the same isomer.
+Rigid bonds contribute their single input descriptor. Whole-graph mirroring
+uses ``invert()`` on defined chiral descriptors, including rigid bonds.
+
 
 **Chiral Centers**  
 Tetrahedral atoms and other chiral elements use ``1``/``-1`` parity to distinguish enantiomers.   

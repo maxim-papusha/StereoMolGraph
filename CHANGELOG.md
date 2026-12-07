@@ -3,6 +3,11 @@
 
 ## [unreleased]
 
+- Mirror bond stereochemistry in molecule and reaction enantiomers.
+- Generate stereoisomers from the reference arrangement, alternative
+  arrangements in ISOMERIZATIONS, and their mirror partners.
+- Derive unspecified stereo configurations from each descriptor's isomers and
+  symmetry group, preserving the single configuration of rigid bonds.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 

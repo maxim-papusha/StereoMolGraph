@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import itertools
 import sys
+from functools import cache
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -38,27 +38,6 @@ P = TypeVar(
 )
 
 
-def _atom_isomer_permutations(neighbors: int) -> tuple[tuple[int, ...], ...]:
-    """Permute ligands while keeping the central atom fixed."""
-    return tuple((0, *perm) for perm in itertools.permutations(range(1, neighbors + 1)))
-
-
-def _bond_isomer_permutations(
-    left_size: int, right_size: int
-) -> tuple[tuple[int, ...], ...]:
-    """Permute ligands without changing which bond atom they are attached to."""
-    left_center, right_center = left_size, left_size + 1
-    permutations = []
-    for left in itertools.permutations(range(left_size)):
-        for right in itertools.permutations(
-            range(right_center + 1, right_center + 1 + right_size)
-        ):
-            permutations.append((*left, left_center, right_center, *right))
-            if left_size == right_size:
-                permutations.append((*right, right_center, left_center, *left))
-    return tuple(permutations)
-
-
 @runtime_checkable
 class Stereo(Protocol, Generic[A, P]):
     """
@@ -69,6 +48,8 @@ class Stereo(Protocol, Generic[A, P]):
     Comparisons use configuration inclusion: an undefined descriptor includes all
     defined stereoisomers of the same concrete type and local connectivity.
     The central atom and the attachment of ligands to bond atoms are preserved.
+    Configurations are enumerated by get_isomers() from positive or zero parity;
+    rigid bonds retain their single configuration.
     Achiral descriptors include all distinct configurations with parity zero.
     Greater-or-equal also accepts equality under the descriptor's symmetry rules.
     This is a partial order; distinct defined configurations are incomparable.
@@ -87,9 +68,21 @@ class Stereo(Protocol, Generic[A, P]):
     @property
     def PERMUTATION_GROUP(
         self,
-    ) -> Iterable[A]:
-        """Defines all allowed permutations defined by the symmetry group under
-        which the stereochemistry is invariant."""
+    ) -> Iterable[tuple[int, ...]]:
+        """Index permutations that preserve the same configuration."""
+        ...
+
+    @property
+    def ISOMERIZATIONS(
+        self,
+    ) -> Iterable[tuple[int, ...]]:
+        """Index reorderings for alternative ligand arrangements.
+
+        Each entry represents a different arrangement up to symmetry and
+        mirroring, such as a different choice of axial ligands. The reference
+        arrangement is implicit. ``PERMUTATION_GROUP`` supplies equivalent
+        orderings, and ``inversion`` supplies mirror partners during generation.
+        """
         ...
 
     def __init__(self, atoms: A, parity: P = None): ...
@@ -103,12 +96,11 @@ class Stereo(Protocol, Generic[A, P]):
     def __hash__(self) -> int: ...
 
     def invert(self) -> Self:
-        """Inverts the stereo. If the stereo is achiral, it returns itself."""
+        """Mirror the descriptor by flipping a signed parity."""
         ...
 
     def get_isomers(self) -> Set[Self]:
-        """Returns all stereoisomers of the stereochemistry. Not just the
-        inverted ones, but all possible stereoisomers."""
+        """Generate distinct isomers from the reference, alternatives and mirrors."""
         ...
 
 
@@ -127,9 +119,12 @@ class BondStereo(Stereo[A, P], Protocol, Generic[A, P]):
 class _StereoMixin(Generic[A, P]):
     __slots__ = ("atoms", "parity", "_is_frozen")
 
-    PERMUTATION_GROUP: Iterable[A]
-    UNDEFINED_PERMUTATION_GROUP: tuple[tuple[int, ...], ...]
-    inversion: None | A
+    PERMUTATION_GROUP: tuple[tuple[int, ...], ...]
+    ISOMERIZATIONS: tuple[tuple[int, ...], ...] = ()
+    inversion: tuple[int, ...] | None
+    """Index reordering that mirrors a configuration at fixed parity."""
+
+    _include_mirror_isomers = True
     atoms: A
     parity: P
 
@@ -153,11 +148,59 @@ class _StereoMixin(Generic[A, P]):
 
     def _perm_atoms(self) -> Iterator[A]:
         group = (
-            self.UNDEFINED_PERMUTATION_GROUP
+            self._isomer_permutations()
             if self.parity is None
             else self.PERMUTATION_GROUP
         )
         return (cast(A, tuple(self.atoms[i] for i in perm)) for perm in group)
+
+    @classmethod
+    @cache
+    def _isomer_orderings(cls) -> tuple[tuple[int, ...], ...]:
+        """Combine the reference and alternative arrangements with their mirrors."""
+        identity = tuple(range(len(cls.PERMUTATION_GROUP[0])))
+        arrangements = (identity, *cls.ISOMERIZATIONS)
+        inversion = cls.inversion
+        if inversion is None or not cls._include_mirror_isomers:
+            return arrangements
+
+        orderings = []
+        for arrangement in arrangements:
+            orderings.append(arrangement)
+            orderings.append(tuple(arrangement[i] for i in inversion))
+        return tuple(orderings)
+
+    @classmethod
+    @cache
+    def _isomer_permutations(cls) -> tuple[tuple[int, ...], ...]:
+        """Expand each isomer ordering under the descriptor's symmetry group."""
+        orderings = {
+            tuple(ordering[i] for i in symmetry)
+            for ordering in cls._isomer_orderings()
+            for symmetry in cls.PERMUTATION_GROUP
+        }
+        return tuple(sorted(orderings))
+
+    def get_isomers(self) -> set[Self]:
+        """Generate the reference arrangement, alternatives, and their mirrors.
+
+        Rearrangement and inversion of the atom ordering preserve a defined
+        input parity. Undefined parity becomes 1 for chiral or 0 for achiral
+        descriptors. Rigid bonds return the original descriptor.
+        """
+        orderings = self._isomer_orderings()
+        if len(orderings) == 1:
+            return {self}
+        parity = self.parity
+        if parity is None:
+            parity = cast(P, 0 if self.inversion is None else 1)
+        return {
+            self.__class__(
+                cast(A, tuple(self.atoms[i] for i in perm)),
+                parity,
+            )
+            for perm in orderings
+        }
 
     def invert(self) -> Self:
         if self.parity is None:
@@ -244,15 +287,16 @@ class _StereoMixin(Generic[A, P]):
 
         Undefined parity includes all defined stereoisomers, including distinct
         parity-zero configurations, of the same type and local connectivity.
-        Central atoms and ligand attachments must match. Repeated atoms and
-        ``None`` atom entries are preserved by the allowed permutations.
+        Rigid bonds retain their single configuration. Central atoms, ligand
+        attachments, repeated atoms and ``None`` atom entries are preserved.
         """
         if type(self) is not type(other):
             return NotImplemented
+        other_atoms = other._inverted_atoms() if other.parity == -1 else other.atoms
         return (
             self.parity is None
             and other.parity is not None
-            and (other.atoms == self.atoms or other.atoms in self._perm_atoms())
+            and other_atoms in self._perm_atoms()
         )
 
     def __ge__(self, other: Any) -> bool:
@@ -318,7 +362,6 @@ class Tetrahedral(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _atom_isomer_permutations(4)
     inversion = (0, 2, 1, 3, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
@@ -334,12 +377,6 @@ class Tetrahedral(
         (0, 3, 2, 4, 1),
         (0, 4, 3, 2, 1),
     )
-
-    def get_isomers(self) -> set[Self]:
-        return {
-            self.__class__(atoms=self.atoms, parity=1),
-            self.__class__(atoms=self.atoms, parity=-1),
-        }
 
     @property
     def central_atom(self) -> AtomId:
@@ -365,7 +402,6 @@ class SquarePlanar(
     :ivar parity: Stereochemistry
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _atom_isomer_permutations(4)
     inversion = None
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
@@ -378,12 +414,10 @@ class SquarePlanar(
         (0, 1, 4, 3, 2),
     )
 
-    def get_isomers(self) -> set[SquarePlanar]:
-        return {
-            SquarePlanar(atoms=atoms, parity=0)
-            for perm in itertools.permutations(self.atoms[1:])
-            if len(atoms := (self.atoms[0], *perm)) == 5
-        }
+    ISOMERIZATIONS = (
+        (0, 1, 2, 4, 3),
+        (0, 1, 3, 2, 4),
+    )
 
     @property
     def central_atom(self) -> AtomId:
@@ -413,7 +447,6 @@ class TrigonalBipyramidal(
     :ivar parity: Stereochemistry
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _atom_isomer_permutations(5)
     inversion = (0, 1, 2, 3, 5, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
@@ -424,13 +457,18 @@ class TrigonalBipyramidal(
         (0, 2, 1, 4, 3, 5),
     )
 
-    def get_isomers(self) -> set[Self]:
-        return {
-            self.__class__(atoms=atoms, parity=p)
-            for perm in itertools.permutations(self.atoms[1:])
-            for p in (1, -1)
-            if len(atoms := (self.atoms[0], *perm)) == 6
-        }
+    # One arrangement for each alternative axial pair.
+    ISOMERIZATIONS = (
+        (0, 1, 3, 2, 4, 5),
+        (0, 1, 4, 2, 3, 5),
+        (0, 1, 5, 2, 3, 4),
+        (0, 2, 3, 1, 4, 5),
+        (0, 2, 4, 1, 3, 5),
+        (0, 2, 5, 1, 3, 4),
+        (0, 3, 4, 1, 2, 5),
+        (0, 3, 5, 1, 2, 4),
+        (0, 4, 5, 1, 2, 3),
+    )
 
     @property
     def central_atom(self) -> AtomId:
@@ -451,7 +489,6 @@ class Octahedral(
          4  2  5                4   1  5
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _atom_isomer_permutations(6)
     inversion = (0, 2, 1, 3, 4, 5, 6)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5, 6),
@@ -480,13 +517,23 @@ class Octahedral(
         (0, 6, 4, 1, 5, 2, 3),
     )
 
-    def get_isomers(self) -> set[Octahedral]:
-        return {
-            Octahedral(atoms=atoms, parity=p)
-            for perm in itertools.permutations(self.atoms[1:])
-            for p in (1, -1)
-            if len((atoms := (self.atoms[0], *perm))) == 7
-        }
+    # One arrangement for each alternative pairing of opposite ligands.
+    ISOMERIZATIONS = (
+        (0, 1, 2, 3, 4, 6, 5),
+        (0, 1, 2, 3, 5, 4, 6),
+        (0, 1, 3, 2, 4, 5, 6),
+        (0, 1, 3, 2, 4, 6, 5),
+        (0, 1, 3, 2, 5, 4, 6),
+        (0, 1, 4, 2, 3, 5, 6),
+        (0, 1, 4, 2, 3, 6, 5),
+        (0, 1, 4, 2, 5, 3, 6),
+        (0, 1, 5, 2, 3, 4, 6),
+        (0, 1, 5, 2, 3, 6, 4),
+        (0, 1, 5, 2, 4, 3, 6),
+        (0, 1, 6, 2, 3, 4, 5),
+        (0, 1, 6, 2, 3, 5, 4),
+        (0, 1, 6, 2, 4, 3, 5),
+    )
 
     @property
     def central_atom(self) -> AtomId:
@@ -515,7 +562,6 @@ class PlanarBond(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _bond_isomer_permutations(2, 2)
     inversion = None
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
@@ -524,13 +570,7 @@ class PlanarBond(
         (5, 4, 3, 2, 1, 0),
     )
 
-    def get_isomers(self) -> set[PlanarBond]:
-        reordered_atoms = tuple(self.atoms[i] for i in (0, 1, 2, 3, 5, 4))
-        assert len(reordered_atoms) == 6
-        return {
-            PlanarBond(self.atoms, 0),
-            PlanarBond(reordered_atoms, 0),
-        }
+    ISOMERIZATIONS = ((0, 1, 2, 3, 5, 4),)
 
     @property
     def bond(self) -> Bond:
@@ -556,7 +596,6 @@ class AtropBond(
 
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _bond_isomer_permutations(2, 2)
     inversion = (1, 0, 2, 3, 4, 5)
     # The C2 axis perpendicular to the bond (through its midpoint) maps
     # 0 -> 5, 1 -> 4, 2 -> 3 (and back), so its group is PlanarBond's.
@@ -568,12 +607,6 @@ class AtropBond(
         (4, 5, 3, 2, 0, 1),
         (5, 4, 3, 2, 1, 0),
     )
-
-    def get_isomers(self) -> set[AtropBond]:
-        return {
-            AtropBond(self.atoms, 1),
-            AtropBond(self.atoms, -1),
-        }
 
     @property
     def bond(self) -> Bond:
@@ -607,7 +640,6 @@ class RigidBond33(
 
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _bond_isomer_permutations(3, 3)
     parity = 0
     inversion = (0, 2, 1, 3, 4, 5, 7, 6)
     _bond: Bond
@@ -620,8 +652,7 @@ class RigidBond33(
         (7, 6, 5, 4, 3, 2, 1, 0),
     )
 
-    def get_isomers(self) -> set[Self]:
-        return {self}
+    _include_mirror_isomers = False
 
     @property
     def bond(self) -> Bond:
@@ -650,14 +681,12 @@ class RigidBond23(
            1        5
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _bond_isomer_permutations(2, 3)
     parity = 0
     inversion = (0, 1, 2, 3, 4, 6, 5)
     _bond: Bond
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5, 6),)
 
-    def get_isomers(self) -> set[Self]:
-        return {self}
+    _include_mirror_isomers = False
 
     @property
     def bond(self) -> Bond:
@@ -686,14 +715,12 @@ class RigidBond13(
                    4
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _bond_isomer_permutations(1, 3)
     parity = 0
     inversion = (0, 1, 2, 3, 5, 4)
     _bond: Bond
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5),)
 
-    def get_isomers(self) -> set[Self]:
-        return {self}
+    _include_mirror_isomers = False
 
     @property
     def bond(self) -> Bond:
@@ -715,14 +742,10 @@ class RigidBond12(
                    4
     """
 
-    UNDEFINED_PERMUTATION_GROUP = _bond_isomer_permutations(1, 2)
     parity = 0
     inversion = None
     _bond: Bond
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4),)
-
-    def get_isomers(self) -> set[Self]:
-        return {self}
 
     @property
     def bond(self) -> Bond:

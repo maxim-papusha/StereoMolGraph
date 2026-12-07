@@ -188,10 +188,6 @@ def test_undefined_atom_stereo_preserves_center(descriptor, parities, ligand_cou
     [
         (PlanarBond, (0,), 2, 2),
         (AtropBond, (1, -1), 2, 2),
-        (RigidBond33, (1, -1), 3, 3),
-        (RigidBond23, (1, -1), 2, 3),
-        (RigidBond13, (1, -1), 1, 3),
-        (RigidBond12, (0,), 1, 2),
     ],
 )
 def test_undefined_bond_stereo_preserves_connectivity(
@@ -236,6 +232,46 @@ def test_undefined_bond_stereo_preserves_connectivity(
             assert unknown != different
             assert not unknown >= different
             assert not different >= unknown
+
+
+@pytest.mark.parametrize(
+    "descriptor,atom_count,parity,permutation_count",
+    [
+        (RigidBond33, 8, 1, 6),
+        (RigidBond23, 7, 1, 1),
+        (RigidBond13, 6, 1, 1),
+        (RigidBond12, 5, 0, 1),
+    ],
+)
+def test_undefined_rigid_bond_retains_single_configuration(
+    descriptor, atom_count, parity, permutation_count
+):
+    atoms = tuple(range(atom_count))
+    unknown = descriptor(atoms, None)
+    assigned = descriptor(atoms, parity)
+    assert not descriptor.ISOMERIZATIONS
+    assert unknown.get_isomers() == {unknown}
+    assert assigned.get_isomers() == {assigned}
+    assert assigned.invert().get_isomers() == {assigned.invert()}
+    expected = set(assigned._perm_atoms())
+    assert len(expected) == permutation_count
+    assert set(unknown._perm_atoms()) == expected
+    for reordered_atoms in expected:
+        equivalent = descriptor(reordered_atoms, None)
+        assert unknown == equivalent
+        assert hash(unknown) == hash(equivalent)
+        assert unknown.canonical_form() == equivalent.canonical_form()
+        assert unknown > descriptor(reordered_atoms, parity)
+
+    # A single ligand exchange is outside the rigid bond's symmetry group.
+    different_atoms = (*atoms[:-2], atoms[-1], atoms[-2])
+    assert unknown != descriptor(different_atoms, None)
+    assert not unknown >= descriptor(different_atoms, parity)
+    if parity == 1:
+        equivalent = descriptor(assigned._inverted_atoms(), -1)
+        assert assigned == equivalent
+        assert unknown > equivalent and equivalent < unknown
+        assert not unknown >= assigned.invert()
 
 
 @pytest.mark.parametrize(
@@ -302,3 +338,88 @@ class TestAtropBond:
     def test_get_isomers(self):
         stereo = AtropBond((0, 1, 2, 3, 4, 5), None)
         assert len(stereo.get_isomers()) == 2
+
+
+@pytest.mark.parametrize(
+    "descriptor,ligand_count,parities,isomer_count",
+    [
+        (Tetrahedral, 4, (1, -1), 2),
+        (SquarePlanar, 4, (0,), 3),
+        (TrigonalBipyramidal, 5, (1, -1), 20),
+        (Octahedral, 6, (1, -1), 30),
+    ],
+)
+@pytest.mark.parametrize("repeated_ligands", [False, True])
+def test_isomerizations_cover_all_atom_configurations(
+    descriptor, ligand_count, parities, isomer_count, repeated_ligands
+):
+    ligands = tuple(range(ligand_count))
+    if repeated_ligands:
+        ligands = (None, None, *ligands[2:])
+    atoms = (99, *ligands)
+    expected = {
+        descriptor((99, *perm), parity)
+        for perm in permutations(ligands)
+        for parity in parities
+    }
+    assert len(descriptor.ISOMERIZATIONS) == isomer_count // len(parities) - 1
+    if not repeated_ligands:
+        assert len(expected) == isomer_count
+    for parity in (None, *parities):
+        isomers = descriptor(atoms, parity).get_isomers()
+        assert isomers == expected
+        assert {isomer.parity for isomer in isomers} == {
+            parities[0] if parity is None else parity
+        }
+
+
+@pytest.mark.parametrize(
+    "descriptor,parities,isomerization_count",
+    [(PlanarBond, (0,), 1), (AtropBond, (1, -1), 0)],
+)
+@pytest.mark.parametrize("repeated_ligands", [False, True])
+def test_isomerizations_cover_all_bond_configurations(
+    descriptor, parities, isomerization_count, repeated_ligands
+):
+    left = (None, None) if repeated_ligands else (0, 1)
+    atoms = (*left, 2, 3, 4, 5)
+    expected = {
+        descriptor((*first, 2, 3, *second), parity)
+        for first in permutations(left)
+        for second in permutations((4, 5))
+        for parity in parities
+    }
+    assert len(descriptor.ISOMERIZATIONS) == isomerization_count
+    for parity in (None, *parities):
+        isomers = descriptor(atoms, parity).get_isomers()
+        assert isomers == expected
+        assert {isomer.parity for isomer in isomers} == {
+            parities[0] if parity is None else parity
+        }
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        Tetrahedral,
+        SquarePlanar,
+        TrigonalBipyramidal,
+        Octahedral,
+        PlanarBond,
+        AtropBond,
+        RigidBond33,
+        RigidBond23,
+        RigidBond13,
+        RigidBond12,
+    ],
+)
+def test_isomerizations_change_arrangement(descriptor):
+    identity = tuple(range(len(descriptor.PERMUTATION_GROUP[0])))
+    parity = 0 if descriptor.inversion is None else 1
+    reference = descriptor(identity, parity)
+    seen = {reference, reference.invert()}
+    for ordering in descriptor.ISOMERIZATIONS:
+        assert tuple(sorted(ordering)) == identity
+        isomer = descriptor(ordering, parity)
+        assert isomer not in seen
+        seen.update((isomer, isomer.invert()))
