@@ -218,25 +218,6 @@ class _StereoMixin(Generic[A, P]):
         assert len(atoms) == len(self.atoms) == len(self.inversion)
         return atoms  # type: ignore[return-value]
 
-    def canonical_form(self) -> tuple:
-        if self.parity in (None, 0, 1):
-            permutations = self._perm_atoms()
-            ret_parity = self.parity
-        elif self.parity == -1:
-            atoms = self._inverted_atoms()
-            permutations = (
-                tuple(atoms[i] for i in perm) for perm in self.PERMUTATION_GROUP
-            )
-            ret_parity = 1
-        else:
-            raise RuntimeError("Parity should be 1, -1, 0 or None")
-
-        canon_atoms = min(
-            permutations,
-            key=lambda atoms: tuple((atom is not None, atom) for atom in atoms),
-        )
-        return (ret_parity, *canon_atoms)
-
     def __eq__(self, other: Any) -> bool:
         if type(self) is not type(other):
             return NotImplemented

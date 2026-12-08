@@ -4,6 +4,7 @@
 ## [unreleased]
 
 - Mirror bond stereochemistry in molecule and reaction enantiomers.
+- Defer stereodescriptor `canonical_form()` to the canonicalization update.
 - Generate stereoisomers from the reference arrangement, alternative
   arrangements in ISOMERIZATIONS, and their mirror partners.
 - Derive unspecified stereo configurations from each descriptor's isomers and

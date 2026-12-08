@@ -165,7 +165,6 @@ def test_undefined_atom_stereo_preserves_center(descriptor, parities, ligand_cou
     reordered = descriptor((0, *reversed(atoms[1:])), None)
     assert unknown == reordered
     assert hash(unknown) == hash(reordered)
-    assert unknown.canonical_form() == reordered.canonical_form()
     assert unknown >= reordered and not unknown > reordered
 
     for reordered_atoms in expected:
@@ -214,7 +213,6 @@ def test_undefined_bond_stereo_preserves_connectivity(
         equivalent = descriptor(reordered_atoms, None)
         assert unknown == equivalent
         assert hash(unknown) == hash(equivalent)
-        assert unknown.canonical_form() == equivalent.canonical_form()
         assert unknown >= equivalent and not unknown > equivalent
         for parity in parities:
             assigned = descriptor(reordered_atoms, parity)
@@ -260,7 +258,6 @@ def test_undefined_rigid_bond_retains_single_configuration(
         equivalent = descriptor(reordered_atoms, None)
         assert unknown == equivalent
         assert hash(unknown) == hash(equivalent)
-        assert unknown.canonical_form() == equivalent.canonical_form()
         assert unknown > descriptor(reordered_atoms, parity)
 
     # A single ligand exchange is outside the rigid bond's symmetry group.
@@ -317,7 +314,6 @@ def test_undefined_preserves_optional_atom_multiplicities(
     equivalent = descriptor(equivalent_atoms, None)
     assert unknown == equivalent
     assert hash(unknown) == hash(equivalent)
-    assert unknown.canonical_form() == equivalent.canonical_form()
     assert unknown > descriptor(equivalent_atoms, parity)
     assert unknown != descriptor(different_atoms, None)
     assert not unknown >= descriptor(different_atoms, parity)
@@ -326,7 +322,6 @@ def test_undefined_preserves_optional_atom_multiplicities(
         tuple(atoms[i] for i in descriptor.PERMUTATION_GROUP[-1]), parity
     )
     assert assigned == permuted
-    assert assigned.canonical_form() == permuted.canonical_form()
 
 
 class TestAtropBond:
