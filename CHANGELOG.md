@@ -3,6 +3,9 @@
 
 ## [unreleased]
 
+- Preserve fixed stereo and reaction stages during fleeting isomer generation.
+- Expose stereodescriptor inversion permutations as `INVERSION`.
+- Preserve stereo at non-selected sites when generating molecular stereoisomers.
 - Add an enantiomer option to stereodescriptor isomer generation.
 - Invert signed stereodescriptors by reordering atoms at fixed parity.
 - Mirror bond stereochemistry in molecule and reaction enantiomers.

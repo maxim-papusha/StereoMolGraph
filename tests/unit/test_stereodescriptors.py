@@ -441,7 +441,8 @@ def test_isomerizations_cover_all_bond_configurations(
 )
 def test_isomerizations_change_arrangement(descriptor):
     identity = tuple(range(len(descriptor.PERMUTATION_GROUP[0])))
-    parity = 0 if descriptor.inversion is None else 1
+    assert tuple(sorted(descriptor.INVERSION)) == identity
+    parity = 0 if descriptor.INVERSION == identity else 1
     reference = descriptor(identity, parity)
     seen = {reference, reference.invert()}
     for ordering in descriptor.ISOMERIZATIONS:
