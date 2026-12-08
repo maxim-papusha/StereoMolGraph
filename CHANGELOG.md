@@ -3,6 +3,7 @@
 
 ## [unreleased]
 
+- Use `includes()` for stereodescriptor configuration inclusion.
 - Preserve fixed stereo and reaction stages during fleeting isomer generation.
 - Expose stereodescriptor inversion permutations as `INVERSION`.
 - Preserve stereo at non-selected sites when generating molecular stereoisomers.

@@ -51,14 +51,10 @@ class Stereo(Protocol, Generic[A, P]):
     This is used to represent local stereochemistry and simultaneously the
     hybridization of atoms.
 
-    Comparisons use configuration inclusion: an undefined descriptor includes all
-    defined stereoisomers of the same concrete type and local connectivity.
-    The central atom and the attachment of ligands to bond atoms are preserved.
-    Configurations are enumerated by get_isomers() from positive or zero parity;
-    rigid bonds retain their single configuration.
-    Achiral descriptors include all distinct configurations with parity zero.
-    Greater-or-equal also accepts equality under the descriptor's symmetry rules.
-    This is a partial order; distinct defined configurations are incomparable.
+    Use ``includes()`` to check whether a descriptor admits a configuration.
+    Defined descriptors use equality. Undefined descriptors also admit
+    compatible defined configurations of the same concrete type, preserving
+    the central atom and ligand attachments.
     """
 
     atoms: A
@@ -96,9 +92,9 @@ class Stereo(Protocol, Generic[A, P]):
 
     def __eq__(self, other: Any) -> bool: ...
 
-    def __gt__(self, other: Any) -> bool: ...
-
-    def __ge__(self, other: Any) -> bool: ...
+    def includes(self, other: object) -> bool:
+        """Return whether this descriptor admits the candidate configuration."""
+        ...
 
     def __hash__(self) -> int: ...
 
@@ -271,32 +267,22 @@ class _StereoMixin(Generic[A, P]):
             "ordered correctly."
         )
 
-    def __gt__(self, other: Any) -> bool:
-        """Return whether self strictly includes other's configurations.
+    def includes(self, other: object) -> bool:
+        """Return whether this descriptor admits the candidate configuration.
 
-        Undefined parity includes all defined stereoisomers, including distinct
-        parity-zero configurations, of the same type and local connectivity.
-        Rigid bonds retain their single configuration. Central atoms, ligand
-        attachments, repeated atoms and ``None`` atom entries are preserved.
+        Equal descriptors include each other. An undefined descriptor also
+        includes its compatible defined configurations, including parity zero.
+        The descriptor type, central atoms and ligand attachments must match.
         """
         if type(self) is not type(other):
-            return NotImplemented
-        other_atoms = other._inverted_atoms() if other.parity == -1 else other.atoms
-        return (
-            self.parity is None
-            and other.parity is not None
-            and other_atoms in self._perm_atoms()
+            return False
+        candidate = cast("Self", other)
+        if self.parity is not None or candidate.parity is None:
+            return self == candidate
+        atoms = (
+            candidate._inverted_atoms() if candidate.parity == -1 else candidate.atoms
         )
-
-    def __ge__(self, other: Any) -> bool:
-        """Return whether self includes or equals other.
-
-        Defined configurations compare equal using their allowed permutations
-        and parity; unequal defined configurations are incomparable.
-        """
-        if type(self) is not type(other):
-            return NotImplemented
-        return self == other or self > other
+        return atoms in self._perm_atoms()
 
     def __hash__(self) -> int:
         if self.parity in (None, 0):

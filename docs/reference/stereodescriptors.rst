@@ -16,6 +16,11 @@ Stereodescriptor assignments depend critically on the input order of ligand atom
 **Permutation Invariance**  
 Within their defined symmetry group, stereodescriptors are invariant to permitted atom permutations.
 
+``stereo.includes(candidate)`` checks whether a descriptor admits a candidate
+configuration. Defined descriptors use equality. An undefined descriptor also
+admits compatible defined configurations of the same concrete type and ligand
+connectivity.
+
 ``ISOMERIZATIONS`` lists one index reordering per alternative ligand arrangement
 up to symmetry and mirroring. For example, an entry can select a different
 axial pair. The reference arrangement is implicit, and ``PERMUTATION_GROUP``

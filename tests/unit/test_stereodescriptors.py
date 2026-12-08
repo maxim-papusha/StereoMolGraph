@@ -165,21 +165,20 @@ def test_undefined_atom_stereo_preserves_center(descriptor, parities, ligand_cou
     reordered = descriptor((0, *reversed(atoms[1:])), None)
     assert unknown == reordered
     assert hash(unknown) == hash(reordered)
-    assert unknown >= reordered and not unknown > reordered
+    assert unknown.includes(reordered)
 
     for reordered_atoms in expected:
         for parity in parities:
             assigned = descriptor(reordered_atoms, parity)
-            assert unknown > assigned and unknown >= assigned
-            assert assigned < unknown and assigned <= unknown
-            assert not assigned >= unknown
+            assert unknown.includes(assigned)
+            assert not assigned.includes(unknown)
             assert unknown != assigned
     changed_center = (1, 0, *atoms[2:])
     for parity in (None, *parities):
         different = descriptor(changed_center, parity)
         assert unknown != different
-        assert not unknown >= different
-        assert not different >= unknown
+        assert not unknown.includes(different)
+        assert not different.includes(unknown)
 
 
 @pytest.mark.parametrize(
@@ -213,12 +212,11 @@ def test_undefined_bond_stereo_preserves_connectivity(
         equivalent = descriptor(reordered_atoms, None)
         assert unknown == equivalent
         assert hash(unknown) == hash(equivalent)
-        assert unknown >= equivalent and not unknown > equivalent
+        assert unknown.includes(equivalent)
         for parity in parities:
             assigned = descriptor(reordered_atoms, parity)
-            assert unknown > assigned and assigned < unknown
-            assert unknown >= assigned and assigned <= unknown
-            assert unknown != assigned and not assigned >= unknown
+            assert unknown.includes(assigned)
+            assert unknown != assigned and not assigned.includes(unknown)
 
     # Exchanging endpoints alone, moving a ligand to the other endpoint, or
     # exchanging a center with a ligand changes connectivity.
@@ -228,8 +226,8 @@ def test_undefined_bond_stereo_preserves_connectivity(
         for parity in (None, *parities):
             different = descriptor(tuple(changed), parity)
             assert unknown != different
-            assert not unknown >= different
-            assert not different >= unknown
+            assert not unknown.includes(different)
+            assert not different.includes(unknown)
 
 
 @pytest.mark.parametrize(
@@ -259,17 +257,17 @@ def test_undefined_rigid_bond_retains_single_configuration(
         equivalent = descriptor(reordered_atoms, None)
         assert unknown == equivalent
         assert hash(unknown) == hash(equivalent)
-        assert unknown > descriptor(reordered_atoms, parity)
+        assert unknown.includes(descriptor(reordered_atoms, parity))
 
     # A single ligand exchange is outside the rigid bond's symmetry group.
     different_atoms = (*atoms[:-2], atoms[-1], atoms[-2])
     assert unknown != descriptor(different_atoms, None)
-    assert not unknown >= descriptor(different_atoms, parity)
+    assert not unknown.includes(descriptor(different_atoms, parity))
     if parity == 1:
         equivalent = descriptor(assigned._inverted_atoms(), -1)
         assert assigned == equivalent
-        assert unknown > equivalent and equivalent < unknown
-        assert not unknown >= assigned.invert()
+        assert unknown.includes(equivalent)
+        assert not unknown.includes(assigned.invert())
 
 
 @pytest.mark.parametrize(
@@ -282,10 +280,18 @@ def test_undefined_includes_distinct_planar_isomers(descriptor, atoms, expected_
     assert len(isomers) == expected_count
     for isomer in isomers:
         assert isomer.parity == 0
-        assert unknown > isomer
+        assert unknown.includes(isomer)
         for other in isomers:
-            assert (isomer >= other) == (isomer == other)
-            assert not isomer > other
+            assert isomer.includes(other) == (isomer == other)
+
+
+def test_includes_defined_configuration_uses_equality():
+    atoms = (0, 1, 2, 3, 4)
+    assigned = Tetrahedral(atoms, 1)
+    assert assigned.includes(Tetrahedral((0, 2, 1, 3, 4), -1))
+    assert not assigned.includes(assigned.invert())
+    assert not assigned.includes(SquarePlanar(atoms, 0))
+    assert not assigned.includes(None)
 
 
 @pytest.mark.parametrize(
@@ -315,9 +321,9 @@ def test_undefined_preserves_optional_atom_multiplicities(
     equivalent = descriptor(equivalent_atoms, None)
     assert unknown == equivalent
     assert hash(unknown) == hash(equivalent)
-    assert unknown > descriptor(equivalent_atoms, parity)
+    assert unknown.includes(descriptor(equivalent_atoms, parity))
     assert unknown != descriptor(different_atoms, None)
-    assert not unknown >= descriptor(different_atoms, parity)
+    assert not unknown.includes(descriptor(different_atoms, parity))
     assigned = descriptor(atoms, parity)
     permuted = descriptor(
         tuple(atoms[i] for i in descriptor.PERMUTATION_GROUP[-1]), parity
