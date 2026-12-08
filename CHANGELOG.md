@@ -3,6 +3,8 @@
 
 ## [unreleased]
 
+- Add an enantiomer option to stereodescriptor isomer generation.
+- Invert signed stereodescriptors by reordering atoms at fixed parity.
 - Mirror bond stereochemistry in molecule and reaction enantiomers.
 - Defer stereodescriptor `canonical_form()` to the canonicalization update.
 - Generate stereoisomers from the reference arrangement, alternative

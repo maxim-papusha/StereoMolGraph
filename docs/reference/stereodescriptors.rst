@@ -21,10 +21,13 @@ up to symmetry and mirroring. For example, an entry can select a different
 axial pair. The reference arrangement is implicit, and ``PERMUTATION_GROUP``
 lists orderings that preserve a configuration.
 
-``get_isomers()`` combines the reference and alternative arrangements with the
-mirror partners supplied by ``inversion``. It preserves defined input parity and
-uses ``1`` for undefined chiral descriptors or ``0`` for undefined achiral ones.
-Repeated ligands may collapse distinct arrangements into the same isomer.
+``get_isomers()`` builds the reference and alternative arrangements at the input
+parity. It uses ``1`` for undefined chiral descriptors or ``0`` for undefined
+achiral ones, then applies ``invert()`` to generate mirror partners. For signed
+descriptors, ``invert()`` applies the ``inversion`` index reordering and keeps
+the parity. This represents the same mirror as flipping the sign at the original
+atom ordering. Repeated ligands can make mirror partners equivalent.
+Pass ``enantiomers=True`` to keep one representative per mirror pair.
 Rigid bonds contribute their single input descriptor. Whole-graph mirroring
 uses ``invert()`` on defined chiral descriptors, including rigid bonds.
 

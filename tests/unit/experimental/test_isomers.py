@@ -47,13 +47,13 @@ def test_generate_stereoisomers_enantiomers_false_no_duplicates():
 
     assert len(stereoisomers) == 2
     assert len(unique_isomers) == 2
-    parities = set()
+    configurations = set()
     for graph in stereoisomers:
         stereo = graph.get_atom_stereo(0)
         assert stereo is not None
-        parities.add(stereo.parity)
+        configurations.add((stereo.atoms, stereo.parity))
 
-    assert parities == {1, -1}
+    assert configurations == {((0, 1, 2, 3, 4), 1), ((0, 2, 1, 3, 4), 1)}
 
 
 def test_generate_stereoisomers_enantiomers_true_one_representative():
@@ -74,15 +74,15 @@ def test_generate_fleeting_stereoisomers_enantiomers_false_no_duplicates():
 
     assert len(stereoisomers) == 2
     assert len(unique_isomers) == 2
-    parities = set()
+    configurations = set()
     for graph in stereoisomers:
         stereo_change = graph.get_atom_stereo_change(0)
         assert stereo_change is not None
         fleeting = stereo_change[Change.FLEETING]
         assert fleeting is not None
-        parities.add(fleeting.parity)
+        configurations.add((fleeting.atoms, fleeting.parity))
 
-    assert parities == {1, -1}
+    assert configurations == {((0, 1, 2, 3, 4), 1), ((0, 2, 1, 3, 4), 1)}
 
 
 def test_generate_fleeting_stereoisomers_enantiomers_true_one_representative():

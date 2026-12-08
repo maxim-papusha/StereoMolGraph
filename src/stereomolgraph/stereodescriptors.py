@@ -81,7 +81,7 @@ class Stereo(Protocol, Generic[A, P]):
         Each entry represents a different arrangement up to symmetry and
         mirroring, such as a different choice of axial ligands. The reference
         arrangement is implicit. ``PERMUTATION_GROUP`` supplies equivalent
-        orderings, and ``inversion`` supplies mirror partners during generation.
+        orderings, and ``invert()`` supplies mirror partners during generation.
         """
         ...
 
@@ -96,11 +96,11 @@ class Stereo(Protocol, Generic[A, P]):
     def __hash__(self) -> int: ...
 
     def invert(self) -> Self:
-        """Mirror the descriptor by flipping a signed parity."""
+        """Mirror a signed configuration by reordering atoms at fixed parity."""
         ...
 
-    def get_isomers(self) -> Set[Self]:
-        """Generate distinct isomers from the reference, alternatives and mirrors."""
+    def get_isomers(self, enantiomers: bool = False) -> Set[Self]:
+        """Generate distinct isomers, or one per mirror pair if enantiomers is True."""
         ...
 
 
@@ -155,61 +155,71 @@ class _StereoMixin(Generic[A, P]):
         return (cast(A, tuple(self.atoms[i] for i in perm)) for perm in group)
 
     @classmethod
-    @cache
-    def _isomer_orderings(cls) -> tuple[tuple[int, ...], ...]:
-        """Combine the reference and alternative arrangements with their mirrors."""
+    def _isomer_arrangements(cls) -> tuple[tuple[int, ...], ...]:
+        """Return the reference ordering and the alternative arrangements."""
         identity = tuple(range(len(cls.PERMUTATION_GROUP[0])))
-        arrangements = (identity, *cls.ISOMERIZATIONS)
-        inversion = cls.inversion
-        if inversion is None or not cls._include_mirror_isomers:
-            return arrangements
-
-        orderings = []
-        for arrangement in arrangements:
-            orderings.append(arrangement)
-            orderings.append(tuple(arrangement[i] for i in inversion))
-        return tuple(orderings)
+        return (identity, *cls.ISOMERIZATIONS)
 
     @classmethod
     @cache
     def _isomer_permutations(cls) -> tuple[tuple[int, ...], ...]:
-        """Expand each isomer ordering under the descriptor's symmetry group."""
+        """Expand all isomers into equivalent orderings at the reference parity."""
+        arrangements = cls._isomer_arrangements()
+        if cls._include_mirror_isomers and (inversion := cls.inversion) is not None:
+            arrangements += tuple(
+                tuple(ordering[i] for i in inversion) for ordering in arrangements
+            )
         orderings = {
             tuple(ordering[i] for i in symmetry)
-            for ordering in cls._isomer_orderings()
+            for ordering in arrangements
             for symmetry in cls.PERMUTATION_GROUP
         }
         return tuple(sorted(orderings))
 
-    def get_isomers(self) -> set[Self]:
+    def get_isomers(self, enantiomers: bool = False) -> set[Self]:
         """Generate the reference arrangement, alternatives, and their mirrors.
 
-        Rearrangement and inversion of the atom ordering preserve a defined
-        input parity. Undefined parity becomes 1 for chiral or 0 for achiral
-        descriptors. Rigid bonds return the original descriptor.
+        The input parity defines the reference, with defaults of 1 for chiral
+        or 0 for achiral descriptors. Apply each alternative at that parity,
+        then call ``invert()`` to add mirror orderings at the same parity.
+        Rigid bonds return the original descriptor.
+
+        If ``enantiomers`` is True, keep one representative per mirror pair.
+        By default, return both members of each pair.
         """
-        orderings = self._isomer_orderings()
-        if len(orderings) == 1:
+        include_mirrors = self._include_mirror_isomers and self.inversion is not None
+        if not self.ISOMERIZATIONS and not include_mirrors:
             return {self}
         parity = self.parity
         if parity is None:
             parity = cast(P, 0 if self.inversion is None else 1)
-        return {
+        isomers = {
             self.__class__(
                 cast(A, tuple(self.atoms[i] for i in perm)),
                 parity,
             )
-            for perm in orderings
+            for perm in self._isomer_arrangements()
         }
+        if not include_mirrors:
+            return isomers
+        if not enantiomers:
+            isomers.update({isomer.invert() for isomer in isomers})
+            return isomers
+
+        representatives: set[Self] = set()
+        for isomer in isomers:
+            if isomer.invert() not in representatives:
+                representatives.add(isomer)
+        return representatives
 
     def invert(self) -> Self:
-        if self.parity is None:
+        """Mirror the atom ordering of a signed descriptor at fixed parity.
+
+        Achiral and undefined descriptors return themselves.
+        """
+        if self.parity in (None, 0) or self.inversion is None:
             return self
-        if self.parity == 0:
-            return self
-        new_parity = -self.parity
-        assert new_parity in (1, -1)
-        return self.__class__(self.atoms, new_parity)  # type: ignore[return-value]
+        return type(self)(self._inverted_atoms(), self.parity)
 
     def _inverted_atoms(self) -> A:
         if self.inversion is None:

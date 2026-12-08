@@ -250,6 +250,7 @@ def test_undefined_rigid_bond_retains_single_configuration(
     assert not descriptor.ISOMERIZATIONS
     assert unknown.get_isomers() == {unknown}
     assert assigned.get_isomers() == {assigned}
+    assert assigned.get_isomers(enantiomers=True) == {assigned}
     assert assigned.invert().get_isomers() == {assigned.invert()}
     expected = set(assigned._perm_atoms())
     assert len(expected) == permutation_count
@@ -329,10 +330,40 @@ class TestAtropBond:
         stereo = AtropBond((0, 1, 2, 3, 4, 5), 1)
         assert stereo == AtropBond((5, 4, 3, 2, 1, 0), 1)  # C2 rotation
         assert stereo != AtropBond((4, 5, 3, 2, 1, 0), 1)  # mirror image
+        mirror = stereo.invert()
+        assert (mirror.atoms, mirror.parity) == ((1, 0, 2, 3, 4, 5), 1)
+        assert mirror == AtropBond((4, 5, 3, 2, 1, 0), 1)
+        assert mirror == AtropBond(stereo.atoms, -1)
+        assert mirror.invert().atoms == stereo.atoms
 
-    def test_get_isomers(self):
-        stereo = AtropBond((0, 1, 2, 3, 4, 5), None)
-        assert len(stereo.get_isomers()) == 2
+    @pytest.mark.parametrize("parity", [None, 1, -1])
+    def test_get_isomers(self, parity):
+        atoms = (0, 1, 2, 3, 4, 5)
+        stereo = AtropBond(atoms, parity)
+        expected_parity = 1 if parity is None else parity
+        assert {(s.atoms, s.parity) for s in stereo.get_isomers()} == {
+            (atoms, expected_parity),
+            ((1, 0, 2, 3, 4, 5), expected_parity),
+        }
+
+
+@pytest.mark.parametrize(
+    "stereo,all_count,pair_count",
+    [
+        (Tetrahedral((0, 1, 2, 3, 4), None), 2, 1),
+        (AtropBond((0, 1, 2, 3, 4, 5), None), 2, 1),
+        (PlanarBond((0, 1, 2, 3, 4, 5), None), 2, 2),
+        (Octahedral((0, 1, 2, 3, 4, 5, 6), None), 30, 15),
+        (Octahedral((0, None, None, 3, 4, 5, 6), None), 15, 9),
+    ],
+)
+def test_get_isomers_can_group_mirror_pairs(stereo, all_count, pair_count):
+    isomers = stereo.get_isomers(enantiomers=False)
+    representatives = stereo.get_isomers(enantiomers=True)
+    assert stereo.get_isomers() == isomers
+    assert len(isomers) == all_count
+    assert len(representatives) == pair_count
+    assert isomers == representatives | {s.invert() for s in representatives}
 
 
 @pytest.mark.parametrize(
