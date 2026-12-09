@@ -8,6 +8,7 @@
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.
 - Preserve bond reaction labels in graph and subgraph isomorphism checks (#66).
+- Support induced subgraph matching with atom and bond stereo constraints and reaction stereo changes.
 - added Symmetry numbers of graphs
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
