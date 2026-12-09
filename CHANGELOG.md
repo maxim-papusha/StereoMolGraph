@@ -3,8 +3,9 @@
 
 ## [unreleased]
 
-- Add `includes()` for stereo configuration matching. Keep equality exact.
-- Fix mirror and isomer generation, preserve fixed stereo, and add enantiomer filtering.
+- Add `includes()` for stereo configuration matching and preserve connectivity in equality.
+- Fix mirror and isomer generation, preserve fixed stereo, and add enantiomer grouping.
+- Use integer permutation indices and `None` for absent inversion. Prevent descriptor attribute deletion.
 - Defer stereodescriptor `canonical_form()` to the canonicalization PR.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs

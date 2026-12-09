@@ -32,10 +32,11 @@ achiral ones, then applies ``invert()`` to generate mirror partners. For signed
 descriptors, ``invert()`` applies the ``INVERSION`` index reordering and keeps
 the parity. This represents the same mirror as flipping the sign at the original
 atom ordering. Achiral descriptors use ``None`` for ``INVERSION``.
-Repeated ligands can make mirror partners equivalent.
-Pass ``enantiomers=True`` to keep one representative per mirror pair.
-Rigid bonds contribute their single input descriptor. Whole-graph mirroring
-uses ``invert()`` on defined chiral descriptors, including rigid bonds.
+Both mirror partners are included by default. Repeated ligands can make them
+equivalent. Pass ``enantiomers=True`` to keep one representative per mirror pair.
+``RigidBond12``, ``RigidBond13``, ``RigidBond23``, and ``RigidBond33`` return their
+stored configuration. Whole-graph mirroring uses ``invert()`` on defined chiral
+descriptors, including rigid bonds.
 
 
 **Chiral Centers**  
