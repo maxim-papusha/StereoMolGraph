@@ -67,15 +67,20 @@ class JSONHandler:
         if isinstance(graph, CondensedReactionGraph):
             formed_bonds = graph.get_formed_bonds()
             broken_bonds = graph.get_broken_bonds()
+            fleeting_bonds = graph.get_fleeting_bonds()
+            formed_or_broken_bonds = formed_bonds | broken_bonds
 
+            # Keep fleeting bonds here so older readers still see their topology.
             bonds_dict = sorted(
                 sorted(bond)
                 for bond in graph.bonds
-                if bond not in formed_bonds | broken_bonds
+                if bond not in formed_or_broken_bonds
             )
             data["Bonds"] = bonds_dict
             data["Formed Bonds"] = sorted(tuple(sorted(bond)) for bond in formed_bonds)
             data["Broken Bonds"] = sorted(tuple(sorted(bond)) for bond in broken_bonds)
+            if fleeting_bonds:
+                data["Fleeting Bonds"] = sorted(sorted(bond) for bond in fleeting_bonds)
         else:
             bonds_dict = sorted(tuple(sorted(bond)) for bond in graph.bonds)
             data["Bonds"] = bonds_dict
@@ -161,10 +166,21 @@ class JSONHandler:
 
         graph = graph_cls()
 
-        isotopes = {int(atom): mass for atom, mass in graph_payload.get("Isotopes", [])}
+        isotopes: dict[int, int] = {}
+        for atom_id, mass in graph_payload.get("Isotopes", []):
+            if type(atom_id) not in (int, str):
+                raise ValueError(f"Invalid isotope atom ID {atom_id!r}")
+            atom = int(atom_id)
+            if atom in isotopes:
+                raise ValueError(f"Duplicate isotope entry for atom {atom}")
+            isotopes[atom] = mass
         for atom_id, atom_type in graph_payload.get("Atoms", []):
             atom = int(atom_id)
             graph.add_atom(atom, atom_type, isotope=isotopes.get(atom, 0))
+        if unknown_atoms := isotopes.keys() - graph.atoms:
+            raise ValueError(
+                f"Isotope entries reference unknown atoms {sorted(unknown_atoms)}"
+            )
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))
@@ -174,6 +190,8 @@ class JSONHandler:
                 graph.add_formed_bond(*map(int, bond_entry))
             for bond_entry in graph_payload.get("Broken Bonds", []):
                 graph.add_broken_bond(*map(int, bond_entry))
+            for bond_entry in graph_payload.get("Fleeting Bonds", []):
+                graph.add_fleeting_bond(*map(int, bond_entry))
 
         if isinstance(graph, StereoMolGraph):
             for entry in graph_payload.get("Atom Stereo", {}).values():

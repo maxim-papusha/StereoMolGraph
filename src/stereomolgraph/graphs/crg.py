@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from typing_extensions import Self
 
     from stereomolgraph.coords import GeometryProtocol
+    from stereomolgraph.graphs.mg import AtomId
+    from stereomolgraph.periodic_table import Element
 
 
 class Change(Enum):
@@ -314,26 +316,21 @@ class CondensedReactionGraph(MolGraph):
         :return: CondensedReactionGraph
         """
 
-        reactant_atoms = set(
-            zip(
-                reactant_graph.atoms,
-                reactant_graph.atom_types,
-                reactant_graph.isotopes,
-            )
-        )
-        product_atoms = set(
-            zip(product_graph.atoms, product_graph.atom_types, product_graph.isotopes)
-        )
-        if reactant_atoms != product_atoms:
+        def atom_identities(graph: MolGraph) -> dict[AtomId, tuple[Element, int]]:
+            return {
+                atom: (graph.get_atom_type(atom), graph.get_atom_isotope(atom))
+                for atom in graph.atoms
+            }
+
+        reactant_atoms = atom_identities(reactant_graph)
+        if reactant_atoms != atom_identities(product_graph):
             raise ValueError(
                 "Reactant and product must match in atom IDs, elements and isotopes"
             )
 
         crg = cls()
 
-        for atom, atom_type, isotope in zip(
-            reactant_graph.atoms, reactant_graph.atom_types, reactant_graph.isotopes
-        ):
+        for atom, (atom_type, isotope) in reactant_atoms.items():
             crg.add_atom(atom, atom_type, isotope=isotope)
 
         bonds = set(reactant_graph.bonds) | set(product_graph.bonds)
@@ -347,8 +344,7 @@ class CondensedReactionGraph(MolGraph):
                 crg.add_formed_bond(*bond)
 
         if ts_graph is not None:
-            ts_atoms = set(zip(ts_graph.atoms, ts_graph.atom_types, ts_graph.isotopes))
-            if reactant_atoms != ts_atoms:
+            if reactant_atoms != atom_identities(ts_graph):
                 raise ValueError(
                     "Transition state must match the reactant's atom IDs, elements "
                     "and isotopes"

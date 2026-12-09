@@ -1,5 +1,7 @@
 """Regression tests for isotope-aware molecular graphs."""
 
+import json
+import pickle
 from collections import defaultdict
 
 import numpy as np
@@ -15,7 +17,8 @@ from stereomolgraph import (
 from stereomolgraph.algorithms.circular import label_hash
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.experimental import JSONHandler
-from stereomolgraph.stereodescriptors import Tetrahedral
+from stereomolgraph.graphs.crg import Change
+from stereomolgraph.stereodescriptors import PlanarBond, Tetrahedral
 
 
 @pytest.mark.parametrize(
@@ -50,8 +53,8 @@ def test_isotope_aware_equality_and_hash(graph_type):
 @pytest.mark.parametrize(
     ("derive", "derived_atom"),
     [
-        pytest.param(lambda graph: graph.subgraph(iter([0])), 0, id="subgraph"),
-        pytest.param(lambda graph: graph.relabel_atoms({0: 2}), 2, id="relabel"),
+        pytest.param(lambda graph: graph.subgraph(iter(graph.atoms)), 0, id="subgraph"),
+        pytest.param(lambda graph: graph.relabel_atoms({0: 10}), 10, id="relabel"),
         pytest.param(lambda graph: type(graph).compose([graph]), 0, id="compose"),
     ],
 )
@@ -62,12 +65,23 @@ def test_derived_isotope_edits_preserve_frozen_graph_hash(
     source.add_atom(0, "C", isotope=13)
     source.add_atom(1, "H")
     source.add_bond(0, 1)
+    if isinstance(source, StereoMolGraph):
+        for atom, element in enumerate(("F", "Cl", "Br"), start=2):
+            source.add_atom(atom, element)
+            source.add_bond(0, atom)
+        source.set_atom_stereo(Tetrahedral((0, 1, 2, 3, 4), 1))
+    if isinstance(source, CondensedReactionGraph):
+        source.set_bond_attribute(0, 1, "reaction", Change.FORMED)
     source.freeze()
     equivalent = source.copy(frozen=True)
     original_hash = hash(source)
 
     derived = derive(source)
+    assert derived == source
     derived.set_atom_attribute(derived_atom, "isotope", 12)
+    if isinstance(derived, CondensedReactionGraph):
+        derived.set_bond_attribute(derived_atom, 1, "reaction", Change.BROKEN)
+        assert source.get_bond_attribute(0, 1, "reaction") == Change.FORMED
 
     assert derived.get_atom_isotope(derived_atom) == 12
     assert source.get_atom_isotope(0) == 13
@@ -87,6 +101,65 @@ def test_frozen_graph_isotope_is_protected_through_atom_attributes():
 
     assert graph.get_atom_isotope(0) == 13
     assert hash(graph.copy(frozen=True)) == original_hash
+
+
+def test_frozen_reaction_bond_is_protected_through_bond_attributes():
+    graph = CondensedReactionGraph()
+    graph.add_atom(0, "C", isotope=13)
+    graph.add_atom(1, "H")
+    graph.add_formed_bond(0, 1)
+    bond = frozenset({0, 1})
+    mutable_attributes = graph.bonds_with_attributes[bond]
+    original_hash = hash(graph.freeze())
+
+    mutable_attributes["reaction"] = Change.BROKEN
+    with pytest.raises(TypeError):
+        graph.bonds_with_attributes[bond]["reaction"] = Change.BROKEN
+
+    assert graph.get_formed_bonds() == {bond}
+    assert hash(graph.copy(frozen=True)) == original_hash
+
+
+def test_relabeling_an_isolated_isotope_retains_its_graph_identity():
+    graph = MolGraph()
+    graph.add_atom(0, "C", isotope=13)
+    relabeled = graph.relabel_atoms({0: 10})
+
+    assert relabeled == graph
+    assert hash(relabeled.freeze()) == hash(graph.freeze())
+
+
+@pytest.mark.parametrize(
+    "graph_type", [CondensedReactionGraph, StereoCondensedReactionGraph]
+)
+def test_pickle_restores_frozen_graph_without_legacy_caches(graph_type):
+    graph = graph_type()
+    for atom, element in enumerate(("C", "H", "F", "Cl", "Br")):
+        graph.add_atom(atom, element, isotope=13 if atom == 0 else 0)
+        if atom:
+            graph.add_formed_bond(0, atom)
+    stereo = Tetrahedral((0, 1, 2, 3, 4), 1)
+    if isinstance(graph, StereoCondensedReactionGraph):
+        graph.set_atom_stereo_change(formed=stereo)
+    graph.freeze()
+    # Emulate an older pickle with default factories and outdated cached values.
+    graph._atom_attrs = defaultdict(dict, graph._atom_attrs)
+    graph._bond_attrs = defaultdict(dict, graph._bond_attrs)
+    graph._hash_cache = 42
+    graph._color_cache = np.zeros(len(graph), dtype=np.int64)
+
+    restored = pickle.loads(pickle.dumps(graph))
+    reference = graph.copy(frozen=True)
+    assert restored == reference
+    assert hash(restored) == hash(reference)
+    if isinstance(restored, StereoCondensedReactionGraph):
+        assert restored.get_atom_stereo_change(0) == {Change.FORMED: stereo}
+    with pytest.raises(KeyError):
+        restored.subgraph([99])
+    with pytest.raises(KeyError):
+        restored.get_bond_attributes(0, 99)
+    assert list(restored.atoms) == list(reference.atoms)
+    assert restored.bonds == reference.bonds
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -229,6 +302,23 @@ def test_rdkit_smiles_preserves_isotope_defined_double_bond_stereochemistry(smil
     assert Chem.MolToSmiles(graph.to_rdmol()) == Chem.MolToSmiles(rd_mol)
 
 
+@pytest.mark.parametrize("legacy_perception", [False, True])
+def test_rdkit_import_distinguishes_isotope_defined_alkenes(legacy_perception):
+    previous_perception = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(legacy_perception)
+    try:
+        smiles = ("[12CH3]/C([13CH3])=C(C)/F", "[12CH3]/C([13CH3])=C(C)\\F")
+        mols = [Chem.AddHs(Chem.MolFromSmiles(smile)) for smile in smiles]
+        graphs = [StereoMolGraph.from_rdmol(mol) for mol in mols]
+
+        assert graphs[0] != graphs[1]
+        assert [Chem.MolToSmiles(graph.to_rdmol()) for graph in graphs] == [
+            Chem.MolToSmiles(mol) for mol in mols
+        ]
+    finally:
+        Chem.SetUseLegacyStereoPerception(previous_perception)
+
+
 @pytest.mark.parametrize("graph_type", [MolGraph, StereoMolGraph])
 def test_rdkit_export_rejects_isotopes_outside_its_range(graph_type):
     graph = graph_type()
@@ -296,10 +386,57 @@ def test_json_roundtrip_preserves_isotopes_by_atom_id(graph_type):
     graph.add_atom(5, "H", isotope=2)
     graph.add_bond(8, 3)
     graph.add_bond(8, 5)
+    if isinstance(graph, CondensedReactionGraph):
+        graph.add_fleeting_bond(3, 5)
 
     restored = JSONHandler.json_deserialize(JSONHandler.json_serialize(graph))
 
     isotopes_by_atom = {a: restored.get_atom_isotope(a) for a in restored.atoms}
     assert isotopes_by_atom == {3: 0, 5: 2, 8: 13}
+    if isinstance(restored, CondensedReactionGraph):
+        assert restored.get_fleeting_bonds() == {frozenset({3, 5})}
+        assert not restored.reactant().has_bond(3, 5)
+        assert not restored.product().has_bond(3, 5)
     assert restored == graph
     assert hash(restored) == hash(graph.freeze())
+
+
+@pytest.mark.parametrize(
+    ("isotopes", "message"),
+    [
+        ([[4, 13], [4, 12]], "Duplicate isotope entry for atom 4"),
+        ([["4", 13], [4, 12]], "Duplicate isotope entry for atom 4"),
+        ([[99, 13]], "reference unknown atoms"),
+        ([[4.5, 13]], "Invalid isotope atom ID"),
+    ],
+)
+def test_json_rejects_ambiguous_isotope_entries(isotopes, message):
+    payload = {"MolGraph": {"Atoms": [[4, "C"]], "Isotopes": isotopes}}
+    with pytest.raises(ValueError, match=message):
+        JSONHandler.json_deserialize(json.dumps(payload))
+
+
+def test_json_accepts_numeric_string_atom_ids_in_isotope_entries():
+    payload = {"MolGraph": {"Atoms": [["4", "C"]], "Isotopes": [["4", 13]]}}
+    graph = JSONHandler.json_deserialize(json.dumps(payload))
+    assert graph.get_atom_isotope(4) == 13
+
+
+def test_json_retains_fleeting_bond_stereo_and_legacy_topology():
+    graph = StereoCondensedReactionGraph()
+    graph.add_atom(0, "H", isotope=2)
+    graph.add_atom(1, "C", isotope=13)
+    graph.add_atom(2, "C")
+    graph.add_atom(3, "F")
+    graph.add_bond(0, 1)
+    graph.add_bond(2, 3)
+    graph.add_fleeting_bond(1, 2)
+    stereo = PlanarBond((0, None, 1, 2, 3, None), 0)
+    graph.set_bond_stereo_change(fleeting=stereo)
+
+    payload = JSONHandler.as_dict(graph)
+    assert [1, 2] in payload["StereoCondensedReactionGraph"]["Bonds"]
+
+    restored = JSONHandler.json_deserialize(json.dumps(payload))
+    assert restored.get_bond_stereo_change((1, 2)) == {Change.FLEETING: stereo}
+    assert restored == graph
