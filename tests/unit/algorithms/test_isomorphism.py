@@ -9,6 +9,8 @@ from stereomolgraph.graphs import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.graphs.crg import Change
+from stereomolgraph.stereodescriptors import Tetrahedral
 
 
 class TestIsomorphismMG:
@@ -129,3 +131,137 @@ class TestIsomorphismSMG(TestIsomorphismMG):
 
 class TestIsomorphismSCRG(TestIsomorphismCRG, TestIsomorphismSMG):
     _TestClass: type[StereoCondensedReactionGraph] = StereoCondensedReactionGraph
+
+
+@pytest.fixture
+def formic_acid_reactions():
+    """Andreas Copan's formic-acid dimer reproduction from issue #66."""
+
+    def ts(formed):
+        graph = StereoCondensedReactionGraph()
+        for atom, symbol in enumerate("COOHHCOOHH"):
+            graph.add_atom(atom, symbol)
+        for bond in [
+            (0, 1),
+            (1, 3),
+            (0, 4),
+            (5, 6),
+            (6, 8),
+            (5, 9),
+            (0, 2),
+            (2, 5),
+            (5, 7),
+            (7, 0),
+        ]:
+            (graph.add_formed_bond if bond in formed else graph.add_bond)(*bond)
+        graph.set_atom_stereo_change(formed=Tetrahedral((0, 1, 2, 4, 7), 1))
+        graph.set_atom_stereo_change(formed=Tetrahedral((5, 6, 2, 9, 7), -1))
+        return graph
+
+    return ts([(0, 2), (5, 7)]), ts([(2, 5), (7, 0)])
+
+
+def test_formic_acid_reaction_isomers(formic_acid_reactions):
+    first, second = formic_acid_reactions
+
+    assert first.reactant() == second.reactant()
+    assert first.product() == second.product()
+    assert first != second
+    assert second != first
+    assert not list(
+        vf2pp_all_isomorphisms(first, second, stereo=True, stereo_change=True)
+    )
+
+
+@pytest.mark.parametrize("reaction_index", [0, 1])
+def test_reaction_isomorphism_after_atom_relabeling(
+    formic_acid_reactions, reaction_index
+):
+    reaction = formic_acid_reactions[reaction_index]
+    other = formic_acid_reactions[1 - reaction_index]
+    # Reverse the numerical order and use noncontiguous atom IDs.
+    relabeling = {atom: 100 - 7 * atom for atom in reaction.atoms}
+    relabeled = reaction.relabel_atoms(relabeling)
+
+    assert reaction == relabeled
+    assert relabeled == reaction
+    assert other != relabeled
+    mappings = list(
+        vf2pp_all_isomorphisms(reaction, relabeled, stereo=True, stereo_change=True)
+    )
+    assert relabeling in mappings
+    for mapping in mappings:
+        for atom1, atom2 in reaction.bonds:
+            assert reaction.get_bond_attribute(atom1, atom2, "reaction") == (
+                relabeled.get_bond_attribute(mapping[atom1], mapping[atom2], "reaction")
+            )
+
+
+def test_reaction_isomer_deduplication(formic_acid_reactions):
+    first, second = formic_acid_reactions
+    relabeled = first.relabel_atoms({atom: 100 - 7 * atom for atom in first.atoms})
+    first.freeze()
+    second.freeze()
+    relabeled.freeze()
+
+    assert hash(first) == hash(relabeled)
+    assert len({first, second, relabeled}) == 2
+    lookup = {first: "first", second: "second", relabeled: "relabeled first"}
+    assert len(lookup) == 2
+    assert lookup[first] == "relabeled first"
+    assert lookup[second] == "second"
+
+
+@pytest.mark.parametrize("first_label", [None, *Change])
+@pytest.mark.parametrize("second_label", [None, *Change])
+@pytest.mark.parametrize("subgraph", [False, True])
+@pytest.mark.parametrize("supplied_labels", [False, True])
+def test_bond_reaction_labels(first_label, second_label, subgraph, supplied_labels):
+    pattern = CondensedReactionGraph()
+    pattern.add_atom(10, "C")
+    pattern.add_atom(20, "O")
+    pattern.add_bond(10, 20, **({"reaction": first_label} if first_label else {}))
+
+    target = CondensedReactionGraph()
+    # Different atom IDs, insertion order, and endpoint order must be harmless.
+    if subgraph:
+        target.add_atom(300, "H")
+    target.add_atom(200, "O")
+    target.add_atom(100, "C")
+    target.add_bond(200, 100, **({"reaction": second_label} if second_label else {}))
+    if subgraph:
+        target.add_bond(200, 300)
+
+    atom_labels = None
+    if supplied_labels:
+        # Equal labels on the compared bond cannot encode its reaction label.
+        atom_labels = (
+            np.zeros(len(pattern), dtype=np.int64),
+            np.array([int(atom == 300) for atom in target.atoms], dtype=np.int64),
+        )
+    mappings = list(
+        vf2pp_all_isomorphisms(
+            pattern, target, atom_labels=atom_labels, subgraph=subgraph
+        )
+    )
+    if first_label == second_label:
+        assert {10: 100, 20: 200} in mappings
+    else:
+        assert mappings == []
+
+
+@pytest.mark.parametrize(
+    "graph_type",
+    [MolGraph, StereoMolGraph, CondensedReactionGraph, StereoCondensedReactionGraph],
+)
+def test_bond_metadata_does_not_change_isomorphism(graph_type):
+    first = graph_type()
+    first.add_atom(0, "C")
+    first.add_atom(1, "O")
+    first.add_bond(0, 1, bond_order=1, annotation="first")
+    second = first.copy()
+    second.set_bond_attribute(0, 1, "bond_order", 2)
+    second.set_bond_attribute(0, 1, "annotation", "second")
+
+    assert first == second
+    assert list(vf2pp_all_isomorphisms(first, second)) == [{0: 0, 1: 1}]

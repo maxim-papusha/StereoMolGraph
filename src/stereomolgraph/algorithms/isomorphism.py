@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     from stereomolgraph.graphs import (
         AtomId,
+        Bond,
         CondensedReactionGraph,
         MolGraph,
         StereoCondensedReactionGraph,
@@ -43,6 +44,8 @@ class _Parameters(NamedTuple):
     :ivar g2_stereo: Stereochemistry of the second graph
     :ivar g1_stereo_changes: Stereochemistry changes of the first graph
     :ivar g2_stereo_changes: Stereochemistry changes of the second graph
+    :ivar g1_bond_labels: Reaction labels of the first graph's bonds
+    :ivar g2_bond_labels: Reaction labels of the second graph's bonds
     """
 
     # Neighborhood
@@ -63,6 +66,10 @@ class _Parameters(NamedTuple):
 
     g1_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
     g2_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
+
+    # Unlabelled bonds are unchanged and are omitted from these mappings.
+    g1_bond_labels: Mapping[Bond, Change | None]
+    g2_bond_labels: Mapping[Bond, Change | None]
 
 
 class _State(NamedTuple):
@@ -269,6 +276,16 @@ def _sanity_check_and_init(
         g2_stereo,
         g1_stereo_changes,
         g2_stereo_changes,
+        {
+            bond: attrs["reaction"]
+            for bond, attrs in g1.bonds_with_attributes.items()
+            if "reaction" in attrs
+        },
+        {
+            bond: attrs["reaction"]
+            for bond, attrs in g2.bonds_with_attributes.items()
+            if "reaction" in attrs
+        },
     )
 
     state = _State({}, {}, set(), set(g1_nbrhd), set(), set(g2_nbrhd))
@@ -304,6 +321,9 @@ def vf2pp_all_isomorphisms(
     subgraph: bool = False,
 ) -> Iterator[dict[AtomId, AtomId]]:
     r"""Find all isomorphisms between two graphs :cite:`papusha2026stereomolgraph`.
+
+    Mapped bonds must have the same reaction label, independently of atom labels
+    and the stereochemistry flags. A missing reaction label means unchanged.
 
     :param g1: First graph
     :param g2: Second graph
@@ -420,7 +440,26 @@ def vf2pp_all_isomorphisms(
             inverted_mapping.pop(candidate)
 
 
+def _bond_label_feasibility(
+    u: AtomId, v: AtomId, state: _State, params: _Parameters
+) -> bool:
+    """Check reaction labels on bonds to already mapped neighbors."""
+    if not params.g1_bond_labels and not params.g2_bond_labels:
+        return True
+
+    for neighbor in params.g1_nbrhd[u]:
+        if neighbor in state.mapping:
+            bond1 = frozenset((u, neighbor))
+            bond2 = frozenset((v, state.mapping[neighbor]))
+            if params.g1_bond_labels.get(bond1) != params.g2_bond_labels.get(bond2):
+                return False
+    return True
+
+
 def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters):
+    if not _bond_label_feasibility(u, v, state, params):
+        return False
+
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
     _, _, frontier1, external1, frontier2, external2 = state
 
@@ -459,6 +498,9 @@ def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters)
 def _subgraph_feasibility(
     u: AtomId, v: AtomId, state: _State, params: _Parameters
 ) -> bool:
+    if not _bond_label_feasibility(u, v, state, params):
+        return False
+
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
     _, _, frontier1, external1, frontier2, external2 = state
 
