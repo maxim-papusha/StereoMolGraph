@@ -3,7 +3,9 @@ Stereodescriptors
 
 Stereodescriptors describe the local arrangement of atoms around a
 stereogenic atom or bond. Each descriptor stores an ordered tuple of atom IDs
-and optional ligand placeholders. Descriptors are immutable and hashable.
+and optional ligand placeholders. The ``atoms`` and ``parity`` fields are annotated
+as ``Final`` for type checking. Descriptor equality and hashing depend on both
+fields.
 
 Parity and matching
 -------------------

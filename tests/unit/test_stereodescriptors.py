@@ -84,21 +84,6 @@ class TestTetrahedral:
         stereo2 = Tetrahedral((6, 1, 2, 0, 3), 1)
         assert set(stereo1._perm_atoms()) == set(stereo2._perm_atoms())
 
-    def test_is_immutable(self):
-        stereo = Tetrahedral((6, 0, 1, 2, 3), 1)
-
-        with pytest.raises(AttributeError):
-            stereo.parity = -1
-
-        with pytest.raises(AttributeError):
-            stereo.atoms = (6, 1, 0, 2, 3)
-
-        with pytest.raises(AttributeError):
-            del stereo.parity
-
-        with pytest.raises(AttributeError):
-            del stereo._is_frozen
-
 
 class TestTrigonalBipyramidal:
     def test_from_coords(self, data_path):
@@ -313,6 +298,15 @@ def test_includes_defined_configuration_uses_equality():
     assert not assigned.includes(assigned.invert())
     assert not assigned.includes(SquarePlanar(atoms, 0))
     assert not assigned.includes(None)
+
+
+def test_stereo_matching_requires_same_concrete_type():
+    atoms = (0, 1, 2, 3, 4)
+    tetrahedral = Tetrahedral(atoms)
+    square_planar = SquarePlanar(atoms)
+    assert tetrahedral != square_planar
+    assert not tetrahedral.includes(square_planar)
+    assert not square_planar.includes(tetrahedral)
 
 
 @pytest.mark.parametrize(
