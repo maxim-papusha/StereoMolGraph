@@ -62,7 +62,7 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
+        labels = label_hash(self, atom_labels=("atom_type", "isotope", "reaction"))
         return color_refine_scrg(self, atom_labels=labels)
 
     @override
@@ -448,12 +448,14 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         """Creates a StereoCondensedReactionGraph from reactant and product
         StereoMolGraphs.
 
-        StereoCondensedReactionGraph  is constructed from bond changes from
-        reactant to the product. The atoms order and atom types of the reactant
-        and product have to be the same.
+        StereoCondensedReactionGraph is constructed from bond changes from
+        reactant to product. Reactant, product and transition state must have
+        the same atom IDs, with matching elements and isotope mass numbers.
 
         :param reactant_graph: reactant of the reaction
         :param product_graph: product of the reaction
+        :param ts_graph: optional transition-state graph
+        :raises ValueError: Atom identities differ between the input graphs.
         :return: StereoCondensedReactionGraph
         """
 

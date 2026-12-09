@@ -33,7 +33,11 @@ def mol_graph_from_rdmol(
         id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
     for atom in rdmol.GetAtoms():
-        graph.add_atom(id_atom_map[atom.GetIdx()], atom.GetSymbol())
+        graph.add_atom(
+            id_atom_map[atom.GetIdx()],
+            atom.GetSymbol(),
+            isotope=atom.GetIsotope(),
+        )
 
     for bond in rdmol.GetBonds():
         graph.add_bond(
@@ -177,7 +181,11 @@ class RDMol2StereoMolGraph:
             id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
         for atom in rdmol.GetAtoms():
-            graph.add_atom(id_atom_map[atom.GetIdx()], atom.GetSymbol())
+            graph.add_atom(
+                id_atom_map[atom.GetIdx()],
+                atom.GetSymbol(),
+                isotope=atom.GetIsotope(),
+            )
 
         for bond in rdmol.GetBonds():
             graph.add_bond(
@@ -288,10 +296,7 @@ class RDMol2StereoMolGraph:
             if len(neighbors_begin) > 2 or len(neighbors_end) > 2:
                 continue
 
-            if (
-                rd_bond_stereo == Chem.BondStereo.STEREOATROPCW
-                or rd_bond_stereo == Chem.BondStereo.STEREOATROPCCW
-            ):
+            if rd_bond_stereo in self._rd_atrop:
                 atrop_parity = self._rd_atrop[rd_bond_stereo]
                 stereo_atoms = [a for a in bond.GetStereoAtoms()]
 
@@ -330,15 +335,7 @@ class RDMol2StereoMolGraph:
                 assert len(bond_atoms) == 6
                 bond_stereo = AtropBond(bond_atoms, atrop_parity)
 
-            elif rd_bond_stereo in (
-                Chem.BondStereo.STEREOZ,
-                Chem.BondStereo.STEREOE,
-            ):
-                invert = {
-                    Chem.BondStereo.STEREOZ: False,
-                    Chem.BondStereo.STEREOE: True,
-                }[rd_bond_stereo]
-
+            elif rd_bond_stereo in self._rd_planar_invert:
                 begin_stereo_atom: int
                 end_stereo_atom: int
                 begin_stereo_atom, end_stereo_atom = [a for a in bond.GetStereoAtoms()]
@@ -361,13 +358,9 @@ class RDMol2StereoMolGraph:
                     end_stereo_atom,
                     end_non_stereo_nbr,
                 )
-                assert len(bond_atoms_idx) == 6
-
-                assert len(bond_atoms_idx) == 6
-
                 bond_atoms = tuple([id_atom_map.get(a) for a in bond_atoms_idx])
 
-                if invert:
+                if self._rd_planar_invert[rd_bond_stereo]:
                     bond_atoms = tuple([bond_atoms[i] for i in (1, 0, 2, 3, 4, 5)])
                 assert len(bond_atoms) == 6
                 bond_stereo = PlanarBond(bond_atoms, 0)
@@ -479,10 +472,20 @@ class RDMol2StereoMolGraph:
     _rd_atrop: ClassVar[Mapping[Chem.BondStereo, None | Literal[-1, 1]]] = (
         MappingProxyType(
             {
-                Chem.BondStereo.STEREOATROPCW: 1,
-                Chem.BondStereo.STEREOATROPCCW: -1,
+                Chem.BondStereo.names[name]: parity
+                for name, parity in (("STEREOATROPCW", 1), ("STEREOATROPCCW", -1))
+                if name in Chem.BondStereo.names
             }
         )
+    )
+
+    _rd_planar_invert: ClassVar[Mapping[Chem.BondStereo, bool]] = MappingProxyType(
+        {
+            Chem.BondStereo.STEREOZ: False,
+            Chem.BondStereo.STEREOCIS: False,
+            Chem.BondStereo.STEREOE: True,
+            Chem.BondStereo.STEREOTRANS: True,
+        }
     )
 
     _tbp_atom_order_permutation_dict = MappingProxyType(
