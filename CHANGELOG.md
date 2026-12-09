@@ -4,6 +4,7 @@
 ## [unreleased]
 
 - Preserve bond reaction labels in graph and subgraph isomorphism checks (#66).
+- Support induced subgraph matching with atom and bond stereo constraints and reaction stereo changes.
 - Add `includes()` for stereo configuration matching and preserve connectivity in equality.
 - Fix mirror and isomer generation, preserve fixed stereo, and add enantiomer grouping.
 - Enumerate rigid-bond arrangements from internal rotations.
