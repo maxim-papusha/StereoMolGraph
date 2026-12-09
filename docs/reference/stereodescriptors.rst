@@ -2,27 +2,20 @@ Stereodescriptors
 =================
 
 Stereodescriptors describe the local arrangement of atoms around a
-stereogenic atom or bond. Each descriptor stores an ordered tuple of atom IDs
-and optional ligand placeholders. The ``atoms`` and ``parity`` fields are annotated
-as ``Final`` for type checking. Descriptor equality and hashing depend on both
-fields.
+stereogenic atom or bond. Treat ``atoms`` and ``parity`` as read-only. Both
+participate in equality and hashing.
 
 Parity and matching
 -------------------
 
-The parity type aliases are available from ``stereomolgraph.stereodescriptors``.
+Parity is ``1`` or ``-1`` for a signed orientation, ``0`` for a defined
+achiral configuration, or ``None`` for an undefined configuration.
+The module provides ``ChiralParity``, ``AchiralParity``, and ``Parity``
+type aliases.
 
-* ``ChiralParity`` accepts ``1`` and ``-1`` for the two signed orientations.
-* ``AchiralParity`` accepts ``0`` for a defined achiral configuration.
-* ``Parity`` combines both aliases. ``RigidBond13``, ``RigidBond23``, and
-  ``RigidBond33`` use it to also accept legacy parity ``0``.
-
-Each alias includes ``None`` for an undefined configuration. Defined and
-undefined configurations compare unequal. Use
-``stereo.includes(candidate)`` to test whether an undefined descriptor admits
-a candidate of the same concrete type. The central atom or bond and its
-ligand attachments must match. A defined descriptor uses equality for this
-check.
+Use ``stereo.includes(candidate)`` to match a configuration of the same
+type. Defined descriptors use equality. Undefined descriptors can also
+match compatible configurations that preserve ligand attachments.
 
 .. doctest::
 
@@ -32,65 +25,16 @@ check.
    >>> unknown.includes(assigned), unknown == assigned
    (True, False)
 
-Permutations and isomers
-------------------------
+Isomers and mirrors
+-------------------
 
-A ``Permutation`` is a tuple of integer indices into ``atoms``.
-``PERMUTATION_GROUP`` lists orderings that preserve the configuration.
-``ISOMERIZATIONS`` lists one ordering per alternative arrangement up to symmetry
-and mirroring. The reference arrangement is implicit.
+``get_isomers()`` returns distinct configurations, including mirror partners
+and rigid-bond rotations. Pass ``enantiomers=True`` to keep one representative
+per mirror pair. Undefined inputs use parity ``1`` for chiral descriptors
+and parity ``0`` for achiral descriptors.
 
-``get_isomers()`` uses the descriptor's parity for the reference and alternative
-arrangements. When parity is undefined, it uses ``1`` if ``INVERSION`` is
-defined and ``0`` if ``INVERSION`` is ``None``.
-
-For signed configurations, ``invert()`` applies ``INVERSION`` to the atom order
-and preserves parity. This is equivalent to flipping the parity sign at the
-original atom ordering. With parity ``0`` or ``None``, ``invert()`` returns the
-input descriptor. By default, ``get_isomers()`` includes both members of each
-distinct mirror pair. Pass ``enantiomers=True`` to select one representative per
-pair. Equivalent configurations, including those with repeated ligands, appear
-once.
-
-Rigid-bond rotations
---------------------
-
-The rigid-bond descriptors enumerate discrete arrangements from internal
-rotation about the bond axis. A half-turn exchanges two ligand slots, and a
-third-turn cycles three. Each rotation preserves ligand attachment and the
-cyclic order of the three-ligand ends.
-
-The counts below include the reference arrangement and assume distinct ligands.
-The mirror column uses signed parity for the chiral descriptors.
-
-.. list-table::
-   :header-rows: 1
-
-   * - Descriptor
-     - Rotational arrangements
-     - Arrangements with mirrors
-   * - :class:`~stereomolgraph.stereodescriptors.RigidBond12`
-     - 2
-     - 2
-   * - :class:`~stereomolgraph.stereodescriptors.RigidBond13`
-     - 3
-     - 6
-   * - :class:`~stereomolgraph.stereodescriptors.RigidBond23`
-     - 6
-     - 12
-   * - :class:`~stereomolgraph.stereodescriptors.RigidBond33`
-     - 3
-     - 6
-
-For ``RigidBond33``, rotating both ends together is already a symmetry. Cycling
-one end gives the two alternative relative arrangements.
-
-.. doctest::
-
-   >>> from stereomolgraph.stereodescriptors import RigidBond23
-   >>> bond = RigidBond23((0, 1, 2, 3, 4, 5, 6), 1)
-   >>> len(bond.get_isomers(enantiomers=True)), len(bond.get_isomers())
-   (6, 12)
+``invert()`` mirrors a signed descriptor by reordering its atoms at fixed
+parity. With parity ``0`` or ``None``, it returns the input descriptor.
 
 API reference
 -------------
