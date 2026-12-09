@@ -237,43 +237,58 @@ def test_undefined_bond_stereo_preserves_connectivity(
 
 
 @pytest.mark.parametrize(
-    "descriptor,atom_count,parity,permutation_count",
+    "descriptor,left_size,right_size,parities,rotamer_count",
     [
-        (RigidBond33, 8, 1, 6),
-        (RigidBond23, 7, 1, 1),
-        (RigidBond13, 6, 1, 1),
-        (RigidBond12, 5, 0, 1),
+        (RigidBond33, 3, 3, (1, -1, 0), 3),
+        (RigidBond23, 2, 3, (1, -1, 0), 6),
+        (RigidBond13, 1, 3, (1, -1, 0), 3),
+        (RigidBond12, 1, 2, (0,), 2),
     ],
 )
-def test_undefined_rigid_bond_retains_single_configuration(
-    descriptor, atom_count, parity, permutation_count
+@pytest.mark.parametrize("repeated_ligands", [False, True])
+def test_rigid_bond_isomerizations_follow_internal_rotations(
+    descriptor, left_size, right_size, parities, rotamer_count, repeated_ligands
 ):
-    atoms = tuple(range(atom_count))
+    atoms = tuple(range(left_size + right_size + 2))
+    if repeated_ligands:
+        atoms = (*atoms[:-2], None, None)
+    left = atoms[:left_size]
+    centers = atoms[left_size : left_size + 2]
+    right = atoms[left_size + 2 :]
+    rotated_atoms = [
+        (*left[i:], *left[:i], *centers, *right[j:], *right[:j])
+        for i in range(left_size)
+        for j in range(right_size)
+    ]
     unknown = descriptor(atoms, None)
-    assigned = descriptor(atoms, parity)
-    assert not descriptor.ISOMERIZATIONS
-    assert unknown.get_isomers() == {unknown}
-    assert assigned.get_isomers() == {assigned}
-    assert assigned.get_isomers(enantiomers=True) == {assigned}
-    assert assigned.invert().get_isomers() == {assigned.invert()}
-    expected = set(assigned._perm_atoms())
-    assert len(expected) == permutation_count
-    assert set(unknown._perm_atoms()) == expected
-    for reordered_atoms in expected:
-        equivalent = descriptor(reordered_atoms, None)
-        assert unknown == equivalent
-        assert hash(unknown) == hash(equivalent)
-        assert unknown.includes(descriptor(reordered_atoms, parity))
+    assert len(descriptor.ISOMERIZATIONS) == rotamer_count - 1
+    for parity in parities:
+        assigned = descriptor(atoms, parity)
+        rotations = {descriptor(ordering, parity) for ordering in rotated_atoms}
+        mirrors = {rotation.invert() for rotation in rotations}
+        expected = rotations | mirrors
+        if not repeated_ligands:
+            assert len(rotations) == rotamer_count
+            assert len(expected) == rotamer_count * (2 if parity else 1)
+        assert assigned.get_isomers() == expected
+        assert assigned.invert().get_isomers() == expected
+        representatives = assigned.get_isomers(enantiomers=True)
+        assert representatives <= rotations
+        assert expected == representatives | {item.invert() for item in representatives}
+        if parity == parities[0]:
+            assert unknown.get_isomers() == expected
+        for isomer in expected:
+            equivalent = descriptor(isomer.atoms, None)
+            assert unknown == equivalent
+            assert hash(unknown) == hash(equivalent)
+            assert unknown.includes(isomer)
+        if parity:
+            assert assigned == descriptor(assigned._inverted_atoms(), -parity)
 
-    # A single ligand exchange is outside the rigid bond's symmetry group.
-    different_atoms = (*atoms[:-2], atoms[-1], atoms[-2])
+    # Moving a ligand across the bond changes its attachment.
+    different_atoms = (atoms[-1], *atoms[1:-1], atoms[0])
     assert unknown != descriptor(different_atoms, None)
-    assert not unknown.includes(descriptor(different_atoms, parity))
-    if parity == 1:
-        equivalent = descriptor(assigned._inverted_atoms(), -1)
-        assert assigned == equivalent
-        assert unknown.includes(equivalent)
-        assert not unknown.includes(assigned.invert())
+    assert not unknown.includes(descriptor(different_atoms, parities[0]))
 
 
 @pytest.mark.parametrize(
@@ -437,32 +452,35 @@ def test_isomerizations_cover_all_bond_configurations(
 
 
 @pytest.mark.parametrize(
-    "descriptor",
+    "descriptor,center_slots",
     [
-        Tetrahedral,
-        SquarePlanar,
-        TrigonalBipyramidal,
-        Octahedral,
-        PlanarBond,
-        AtropBond,
-        RigidBond33,
-        RigidBond23,
-        RigidBond13,
-        RigidBond12,
+        (Tetrahedral, {0}),
+        (SquarePlanar, {0}),
+        (TrigonalBipyramidal, {0}),
+        (Octahedral, {0}),
+        (PlanarBond, {2, 3}),
+        (AtropBond, {2, 3}),
+        (RigidBond33, {3, 4}),
+        (RigidBond23, {2, 3}),
+        (RigidBond13, {1, 2}),
+        (RigidBond12, {1, 2}),
     ],
 )
-def test_isomerizations_change_arrangement(descriptor):
+def test_isomerizations_change_arrangement(descriptor, center_slots):
     identity = tuple(range(len(descriptor.PERMUTATION_GROUP[0])))
     inversion = descriptor.INVERSION
     achiral = descriptor in (SquarePlanar, PlanarBond, RigidBond12)
     assert (inversion is None) == achiral
+    orderings = (*descriptor.PERMUTATION_GROUP, *descriptor.ISOMERIZATIONS)
     if inversion is not None:
-        assert tuple(sorted(inversion)) == identity
+        orderings += (inversion,)
+    for ordering in orderings:
+        assert tuple(sorted(ordering)) == identity
+        assert {ordering[i] for i in center_slots} == center_slots
     parity = 0 if inversion is None else 1
     reference = descriptor(identity, parity)
     seen = {reference, reference.invert()}
     for ordering in descriptor.ISOMERIZATIONS:
-        assert tuple(sorted(ordering)) == identity
         isomer = descriptor(ordering, parity)
         assert isomer not in seen
         seen.update((isomer, isomer.invert()))

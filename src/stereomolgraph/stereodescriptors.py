@@ -31,21 +31,21 @@ OInt = None | int
 Permutation = tuple[int, ...]
 "Index permutation for a descriptor's atom positions."
 
+ChiralParity = Literal[1, -1] | None
+AchiralParity = Literal[0] | None
+Parity = ChiralParity | AchiralParity
+
 A = TypeVar("A", bound=tuple[OInt, ...], covariant=True, default=tuple[OInt, ...])
-P = TypeVar(
-    "P",
-    covariant=True,
-    bound=None | Literal[1, 0, -1],
-    default=None | Literal[1, 0, -1],
-)
+P = TypeVar("P", bound=Parity, covariant=True, default=Parity)
 
 
 def _reorder_atoms(atoms: A, permutation: Permutation | None = None) -> A:
     """Build an atom tuple using a descriptor's shape-preserving permutation."""
+    assert permutation is None or len(atoms) == len(permutation)
     reordered = (
         tuple(atoms) if permutation is None else tuple(atoms[i] for i in permutation)
     )
-    # Descriptor permutations preserve the arity and required atom positions.
+    # Descriptor permutations preserve the tuple length and required atom slots.
     return cast("A", reordered)
 
 
@@ -130,7 +130,6 @@ class _StereoMixin(Generic[A, P]):
     PERMUTATION_GROUP: Iterable[Permutation]
     INVERSION: Permutation | None = None
     ISOMERIZATIONS: Iterable[Permutation] = ()
-    _reference_parity: P
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.atoms}, {self.parity})"
@@ -195,7 +194,7 @@ class _StereoMixin(Generic[A, P]):
             return {self}
         parity = self.parity
         if parity is None:
-            parity = self._reference_parity
+            parity = 1 if has_inversion else 0
         isomers = {type(self)(self.atoms, parity)}
         isomers.update(
             type(self)(_reorder_atoms(self.atoms, perm), parity)
@@ -288,7 +287,7 @@ class _StereoMixin(Generic[A, P]):
 
 
 class Tetrahedral(
-    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt], None | Literal[1, -1]],
+    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt], ChiralParity],
 ):
     r"""Represents all possible configurations of atoms for a Tetrahedral
     Stereochemistry::
@@ -309,7 +308,6 @@ class Tetrahedral(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
-    _reference_parity = 1
     INVERSION = (0, 2, 1, 3, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
@@ -332,7 +330,7 @@ class Tetrahedral(
 
 
 class SquarePlanar(
-    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt], None | Literal[0]],
+    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt], AchiralParity],
 ):
     r""" Represents all possible configurations of atoms for a
     SquarePlanar Stereochemistry::
@@ -350,7 +348,6 @@ class SquarePlanar(
     :ivar parity: Stereochemistry
     """
 
-    _reference_parity = 0
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
         (0, 2, 3, 4, 1),
@@ -373,7 +370,7 @@ class SquarePlanar(
 
 
 class TrigonalBipyramidal(
-    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt, OInt], None | Literal[1, -1]],
+    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt, OInt], ChiralParity],
 ):
     r"""Represents all possible configurations of atoms for a
     TrigonalBipyramidal Stereochemistry::
@@ -395,7 +392,6 @@ class TrigonalBipyramidal(
     :ivar parity: Stereochemistry
     """
 
-    _reference_parity = 1
     INVERSION = (0, 1, 2, 3, 5, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
@@ -425,7 +421,7 @@ class TrigonalBipyramidal(
 
 
 class Octahedral(
-    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt, OInt, OInt], None | Literal[1, -1]],
+    _StereoMixin[tuple[int, OInt, OInt, OInt, OInt, OInt, OInt], ChiralParity],
 ):
     """Represents all possible configurations of atoms for a Octahedral
     Stereochemistry::
@@ -438,7 +434,6 @@ class Octahedral(
          4  2  5                4   1  5
     """
 
-    _reference_parity = 1
     INVERSION = (0, 2, 1, 3, 4, 5, 6)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5, 6),
@@ -491,7 +486,7 @@ class Octahedral(
 
 
 class PlanarBond(
-    _StereoMixin[tuple[OInt, OInt, int, int, OInt, OInt], None | Literal[0]],
+    _StereoMixin[tuple[OInt, OInt, int, int, OInt, OInt], AchiralParity],
 ):
     r""" Represents all possible configurations of atoms for a
     Planar Structure and should be used for aromatic and double bonds::
@@ -512,7 +507,6 @@ class PlanarBond(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
-    _reference_parity = 0
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
         (1, 0, 2, 3, 5, 4),
@@ -530,7 +524,7 @@ class PlanarBond(
 
 
 class AtropBond(
-    _StereoMixin[tuple[OInt, OInt, int, int, OInt, OInt], None | Literal[1, -1]],
+    _StereoMixin[tuple[OInt, OInt, int, int, OInt, OInt], ChiralParity],
 ):
     r"""
     Represents all possible configurations of atoms for a
@@ -546,7 +540,6 @@ class AtropBond(
 
     """
 
-    _reference_parity = 1
     INVERSION = (1, 0, 2, 3, 4, 5)
     # The C2 axis perpendicular to the bond (through its midpoint) maps
     # 0 -> 5, 1 -> 4, 2 -> 3 (and back), so its group is PlanarBond's.
@@ -566,25 +559,8 @@ class AtropBond(
         return bond
 
 
-class _RigidBondMixin(_StereoMixin[A, P]):
-    """Use the stored arrangement for enumeration and undefined comparisons."""
-
-    __slots__ = ()
-
-    @classmethod
-    @cache
-    def _isomer_permutations(cls) -> tuple[Permutation, ...]:
-        return tuple(cls.PERMUTATION_GROUP)
-
-    def get_isomers(self, enantiomers: bool = False) -> Set[Self]:
-        """Return the single stored configuration of the rigid bond."""
-        return {self}
-
-
 class RigidBond33(
-    _RigidBondMixin[
-        tuple[OInt, OInt, OInt, int, int, OInt, OInt, OInt], None | Literal[1, 0, -1]
-    ],
+    _StereoMixin[tuple[OInt, OInt, OInt, int, int, OInt, OInt, OInt], Parity],
 ):
     r"""
     Represents a bond that cannot freely rotate::
@@ -616,6 +592,12 @@ class RigidBond33(
         (7, 6, 5, 4, 3, 2, 1, 0),
     )
 
+    # Rotating both ends together is a symmetry. Cycle the right end alone.
+    ISOMERIZATIONS = (
+        (0, 1, 2, 3, 4, 6, 7, 5),
+        (0, 1, 2, 3, 4, 7, 5, 6),
+    )
+
     @property
     def bond(self) -> Bond:
         bond = frozenset(self.atoms[3:5])
@@ -624,9 +606,7 @@ class RigidBond33(
 
 
 class RigidBond23(
-    _RigidBondMixin[
-        tuple[OInt, OInt, int, int, OInt, OInt, OInt], None | Literal[1, 0, -1]
-    ],
+    _StereoMixin[tuple[OInt, OInt, int, int, OInt, OInt, OInt], Parity],
 ):
     r"""
     Represents a bond that cannot freely rotate::
@@ -648,6 +628,15 @@ class RigidBond23(
     INVERSION = (0, 1, 2, 3, 4, 6, 5)
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5, 6),)
 
+    # Combine the left half-turn with the right third-turns.
+    ISOMERIZATIONS = (
+        (0, 1, 2, 3, 5, 6, 4),
+        (0, 1, 2, 3, 6, 4, 5),
+        (1, 0, 2, 3, 4, 5, 6),
+        (1, 0, 2, 3, 5, 6, 4),
+        (1, 0, 2, 3, 6, 4, 5),
+    )
+
     @property
     def bond(self) -> Bond:
         bond = frozenset(self.atoms[2:4])
@@ -656,7 +645,7 @@ class RigidBond23(
 
 
 class RigidBond13(
-    _RigidBondMixin[tuple[OInt, int, int, OInt, OInt, OInt], None | Literal[1, 0, -1]],
+    _StereoMixin[tuple[OInt, int, int, OInt, OInt, OInt], Parity],
 ):
     r"""
     Represents a bond that cannot freely rotate::
@@ -678,6 +667,11 @@ class RigidBond13(
     INVERSION = (0, 1, 2, 3, 5, 4)
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5),)
 
+    ISOMERIZATIONS = (
+        (0, 1, 2, 4, 5, 3),
+        (0, 1, 2, 5, 3, 4),
+    )
+
     @property
     def bond(self) -> Bond:
         bond = frozenset(self.atoms[1:3])
@@ -686,11 +680,11 @@ class RigidBond13(
 
 
 class RigidBond12(
-    _RigidBondMixin[tuple[OInt, int, int, OInt, OInt], None | Literal[0]],
+    _StereoMixin[tuple[OInt, int, int, OInt, OInt], AchiralParity],
 ):
     r"""
     Represents a bond that cannot freely rotate::
-            parity = 1
+            parity = 0
           0         3
            \      /
             1 - 2
@@ -699,6 +693,7 @@ class RigidBond12(
     """
 
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4),)
+    ISOMERIZATIONS = ((0, 1, 2, 4, 3),)
 
     @property
     def bond(self) -> Bond:

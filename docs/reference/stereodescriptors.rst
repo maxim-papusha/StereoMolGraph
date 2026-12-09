@@ -34,9 +34,14 @@ the parity. This represents the same mirror as flipping the sign at the original
 atom ordering. Achiral descriptors use ``None`` for ``INVERSION``.
 Both mirror partners are included by default. Repeated ligands can make them
 equivalent. Pass ``enantiomers=True`` to keep one representative per mirror pair.
-``RigidBond12``, ``RigidBond13``, ``RigidBond23``, and ``RigidBond33`` return their
-stored configuration. Whole-graph mirroring uses ``invert()`` on defined chiral
-descriptors, including rigid bonds.
+
+For ``RigidBond12``, ``RigidBond13``, ``RigidBond23``, and ``RigidBond33``, the
+alternative arrangements come from internal rotation about the bond axis.
+The ligands at a two-ligand end exchange positions in a half-turn. At a
+three-ligand end they cycle in third-turns. These rotations keep ligands attached
+to the same end and preserve the cyclic order at three-ligand ends. With distinct
+ligands, the reference and alternative rotations give 2, 3, 6, and 3 discrete
+arrangements respectively, before adding mirror partners.
 
 
 **Chiral Centers**  
