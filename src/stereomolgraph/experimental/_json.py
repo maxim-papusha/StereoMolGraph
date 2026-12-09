@@ -56,6 +56,13 @@ class JSONHandler:
         )
 
         data: dict[str, Any] = {"Atoms": atoms_dict}
+        isotopes = [
+            (atom, isotope)
+            for atom, _ in atoms_dict
+            if (isotope := graph.get_atom_isotope(atom))
+        ]
+        if isotopes:
+            data["Isotopes"] = isotopes
 
         if isinstance(graph, CondensedReactionGraph):
             formed_bonds = graph.get_formed_bonds()
@@ -154,8 +161,10 @@ class JSONHandler:
 
         graph = graph_cls()
 
+        isotopes = {int(atom): mass for atom, mass in graph_payload.get("Isotopes", [])}
         for atom_id, atom_type in graph_payload.get("Atoms", []):
-            graph.add_atom(int(atom_id), atom_type)
+            atom = int(atom_id)
+            graph.add_atom(atom, atom_type, isotope=isotopes.get(atom, 0))
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))

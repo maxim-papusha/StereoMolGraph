@@ -303,18 +303,31 @@ class CondensedReactionGraph(MolGraph):
     ) -> Self:
         """Creates a CondensedReactionGraph from reactant and product MolGraphs
 
-        CondensedReactionGraph  is constructed from bond changes from reactant
-        to the product. The atoms order and atom types of the reactant and
-        product have to be the same.
+        CondensedReactionGraph is constructed from bond changes from reactant
+        to product. Reactant, product and transition state must have the same
+        atom IDs, with matching elements and isotope mass numbers at each ID.
 
         :param reactant_graph: reactant of the reaction
         :param product_graph: product of the reaction
+        :param ts_graph: optional transition-state graph
+        :raises ValueError: Atom identities differ between the input graphs.
         :return: CondensedReactionGraph
         """
 
-        r_id_type = set(zip(reactant_graph.atoms, reactant_graph.atom_types, reactant_graph.isotopes))
-        p_id_type = set(zip(product_graph.atoms, product_graph.atom_types, product_graph.isotopes))
-        assert r_id_type == p_id_type
+        reactant_atoms = set(
+            zip(
+                reactant_graph.atoms,
+                reactant_graph.atom_types,
+                reactant_graph.isotopes,
+            )
+        )
+        product_atoms = set(
+            zip(product_graph.atoms, product_graph.atom_types, product_graph.isotopes)
+        )
+        if reactant_atoms != product_atoms:
+            raise ValueError(
+                "Reactant and product must match in atom IDs, elements and isotopes"
+            )
 
         crg = cls()
 
@@ -334,9 +347,12 @@ class CondensedReactionGraph(MolGraph):
                 crg.add_formed_bond(*bond)
 
         if ts_graph is not None:
-            ts_id_type = set(zip(ts_graph.atoms, ts_graph.atom_types, ts_graph.isotopes))
-            assert r_id_type == ts_id_type
-            assert p_id_type == ts_id_type
+            ts_atoms = set(zip(ts_graph.atoms, ts_graph.atom_types, ts_graph.isotopes))
+            if reactant_atoms != ts_atoms:
+                raise ValueError(
+                    "Transition state must match the reactant's atom IDs, elements "
+                    "and isotopes"
+                )
 
             assert set(ts_graph.bonds).issuperset(bonds), (
                 "TS graph has to contain all bonds from reactant and product"

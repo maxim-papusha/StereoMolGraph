@@ -85,10 +85,10 @@ def label_hash(
     A=0 means unspecified isotope composition. An explicitly isotope-blind
     label is available through ("atom_type",).
     """
-    labels = tuple(atom_labels)
-    if labels == ("atom_type",):
+    labels = frozenset(atom_labels)
+    if labels == {"atom_type"}:
         atom_hash = mg.atom_types
-    elif labels == ("atom_type", "isotope"):
+    elif labels == {"atom_type", "isotope"}:
         atom_hash = [
             int(z) + (int(a) << 8)
             for z, a in zip(mg.atom_types, mg.isotopes, strict=True)
@@ -97,7 +97,13 @@ def label_hash(
         atom_hash = [
             hash(
                 frozenset(
-                    (attr, mg.get_atom_attribute(atom, attr)) for attr in labels
+                    (
+                        attr,
+                        mg.get_atom_isotope(atom)
+                        if attr == "isotope"
+                        else mg.get_atom_attribute(atom, attr),
+                    )
+                    for attr in labels
                 )
             )
             for atom in mg.atoms

@@ -182,10 +182,10 @@ class RDMol2StereoMolGraph:
 
         for atom in rdmol.GetAtoms():
             graph.add_atom(
-            id_atom_map[atom.GetIdx()],
-            atom.GetSymbol(),
-            isotope=atom.GetIsotope(),
-        )
+                id_atom_map[atom.GetIdx()],
+                atom.GetSymbol(),
+                isotope=atom.GetIsotope(),
+            )
 
         for bond in rdmol.GetBonds():
             graph.add_bond(
@@ -296,10 +296,7 @@ class RDMol2StereoMolGraph:
             if len(neighbors_begin) > 2 or len(neighbors_end) > 2:
                 continue
 
-            if (
-                rd_bond_stereo == Chem.BondStereo.STEREOATROPCW
-                or rd_bond_stereo == Chem.BondStereo.STEREOATROPCCW
-            ):
+            if rd_bond_stereo in self._rd_atrop:
                 atrop_parity = self._rd_atrop[rd_bond_stereo]
                 stereo_atoms = [a for a in bond.GetStereoAtoms()]
 
@@ -487,8 +484,9 @@ class RDMol2StereoMolGraph:
     _rd_atrop: ClassVar[Mapping[Chem.BondStereo, None | Literal[-1, 1]]] = (
         MappingProxyType(
             {
-                Chem.BondStereo.STEREOATROPCW: 1,
-                Chem.BondStereo.STEREOATROPCCW: -1,
+                Chem.BondStereo.names[name]: parity
+                for name, parity in (("STEREOATROPCW", 1), ("STEREOATROPCCW", -1))
+                if name in Chem.BondStereo.names
             }
         )
     )

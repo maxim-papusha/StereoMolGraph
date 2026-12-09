@@ -104,6 +104,10 @@ def mol_graph_to_rdmol(
             raise RuntimeError(atom, graph.atoms, graph.atom_types)
         rd_atom = Chem.Atom(SYMBOLS[atom_type])
         if isotope := graph.get_atom_isotope(atom):
+            if isotope > 65535:
+                raise ValueError(
+                    f"Isotope {isotope} on atom {atom} exceeds RDKit's limit of 65535"
+                )
             rd_atom.SetIsotope(isotope)
         rd_atom.SetNoImplicit(True)
         atom_index = mol.AddAtom(rd_atom)
@@ -338,25 +342,25 @@ def stereo_mol_graph_to_rdmol(
                 )
                 rd_bond.SetBondType(Chem.BondType.DOUBLE)
 
-            if b_stereo.atoms[0] and b_stereo.atoms[4]:
+            if b_stereo.atoms[0] is not None and b_stereo.atoms[4] is not None:
                 rd_bond.SetStereoAtoms(
                     map_num_idx_dict[b_stereo.atoms[0]],
                     map_num_idx_dict[b_stereo.atoms[4]],
                 )
                 rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOZ)
-            elif b_stereo.atoms[1] and b_stereo.atoms[5]:
+            elif b_stereo.atoms[1] is not None and b_stereo.atoms[5] is not None:
                 rd_bond.SetStereoAtoms(
                     map_num_idx_dict[b_stereo.atoms[1]],
                     map_num_idx_dict[b_stereo.atoms[5]],
                 )
                 rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOZ)
-            elif b_stereo.atoms[0] and b_stereo.atoms[5]:
+            elif b_stereo.atoms[0] is not None and b_stereo.atoms[5] is not None:
                 rd_bond.SetStereoAtoms(
                     map_num_idx_dict[b_stereo.atoms[0]],
                     map_num_idx_dict[b_stereo.atoms[5]],
                 )
                 rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOE)
-            elif b_stereo.atoms[1] and b_stereo.atoms[4]:
+            elif b_stereo.atoms[1] is not None and b_stereo.atoms[4] is not None:
                 rd_bond.SetStereoAtoms(
                     map_num_idx_dict[b_stereo.atoms[1]],
                     map_num_idx_dict[b_stereo.atoms[4]],
@@ -398,7 +402,9 @@ def stereo_mol_graph_to_rdmol(
             mol=mol,
             idx_map_num_dict=idx_map_num_dict,
         )
+        Chem.SetDoubleBondNeighborDirections(mol)
 
+    mol.UpdatePropertyCache(strict=False)
     return mol, idx_map_num_dict
 
 

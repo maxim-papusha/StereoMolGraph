@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, TypeAlias
 
 import numpy as np
 
@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     VT = TypeVar("VT", bound=Hashable, covariant=True)
 
 
+_AtomLabel: TypeAlias = tuple[int, int, int]
+
+
 class _Parameters(NamedTuple):
     """
     Parameters of the algorithm.
@@ -49,11 +52,11 @@ class _Parameters(NamedTuple):
     g1_nbrhd: Mapping[AtomId, frozenset[AtomId]]
     g2_nbrhd: Mapping[AtomId, frozenset[AtomId]]
     # atomid: label
-    g1_labels: Mapping[AtomId, np.int64]
-    g2_labels: Mapping[AtomId, np.int64]
+    g1_labels: Mapping[AtomId, _AtomLabel]
+    g2_labels: Mapping[AtomId, _AtomLabel]
     # label: set of atomids
-    nodes_of_g1Labels: Mapping[np.int64, set[AtomId]]
-    nodes_of_g2Labels: Mapping[np.int64, set[AtomId]]
+    nodes_of_g1Labels: Mapping[_AtomLabel, set[AtomId]]
+    nodes_of_g2Labels: Mapping[_AtomLabel, set[AtomId]]
     # degree: set of atomids
     g1_degree: Mapping[AtomId, int]
     g2_nodes_of_degree: Mapping[int, set[AtomId]]
@@ -186,20 +189,20 @@ def _sanity_check_and_init(
             return None
 
     if atom_labels is None:
-        g1_labels = {a: h for a, h in zip(g1.atoms, label_hash(g1))}
-        g2_labels = {a: h for a, h in zip(g2.atoms, label_hash(g2))}
+        g1_colors = dict(zip(g1.atoms, label_hash(g1), strict=True))
+        g2_colors = dict(zip(g2.atoms, label_hash(g2), strict=True))
     else:
-        g1_labels, g2_labels = atom_labels
+        g1_colors, g2_colors = atom_labels
 
     # Include exact atomic identity in addition to the refinement hash.
     # This prevents collisions or user-provided labels from conflating isotopes.
     g1_labels = {
         a: (int(h), int(g1.get_atom_type(a)), g1.get_atom_isotope(a))
-        for a, h in g1_labels.items()
+        for a, h in g1_colors.items()
     }
     g2_labels = {
         a: (int(h), int(g2.get_atom_type(a)), g2.get_atom_isotope(a))
-        for a, h in g2_labels.items()
+        for a, h in g2_colors.items()
     }
 
     g1_labels_counter = Counter(g1_labels.values())
@@ -208,7 +211,7 @@ def _sanity_check_and_init(
     if not subgraph and g1_labels_counter != g2_labels_counter:
         return None
 
-    elif subgraph and g1_labels_counter > g2_labels_counter:
+    elif subgraph and not (g1_labels_counter <= g2_labels_counter):
         return None
 
     g1_stereo: defaultdict[AtomId, list[Stereo]] = defaultdict(list)
@@ -435,10 +438,10 @@ def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters)
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
     _, _, frontier1, external1, frontier2, external2 = state
 
-    t1_labels: list[int] = []
-    t2_labels: list[int] = []
-    t1_tilde_labels: list[int] = []
-    t2_tilde_labels: list[int] = []
+    t1_labels: list[_AtomLabel] = []
+    t2_labels: list[_AtomLabel] = []
+    t1_tilde_labels: list[_AtomLabel] = []
+    t2_tilde_labels: list[_AtomLabel] = []
 
     for n in g1_nbrhd[u]:
         if n in external1:
