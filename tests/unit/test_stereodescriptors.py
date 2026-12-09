@@ -93,6 +93,12 @@ class TestTetrahedral:
         with pytest.raises(AttributeError):
             stereo.atoms = (6, 1, 0, 2, 3)
 
+        with pytest.raises(AttributeError):
+            del stereo.parity
+
+        with pytest.raises(AttributeError):
+            del stereo._is_frozen
+
 
 class TestTrigonalBipyramidal:
     def test_from_coords(self, data_path):
@@ -447,8 +453,12 @@ def test_isomerizations_cover_all_bond_configurations(
 )
 def test_isomerizations_change_arrangement(descriptor):
     identity = tuple(range(len(descriptor.PERMUTATION_GROUP[0])))
-    assert tuple(sorted(descriptor.INVERSION)) == identity
-    parity = 0 if descriptor.INVERSION == identity else 1
+    inversion = descriptor.INVERSION
+    achiral = descriptor in (SquarePlanar, PlanarBond, RigidBond12)
+    assert (inversion is None) == achiral
+    if inversion is not None:
+        assert tuple(sorted(inversion)) == identity
+    parity = 0 if inversion is None else 1
     reference = descriptor(identity, parity)
     seen = {reference, reference.invert()}
     for ordering in descriptor.ISOMERIZATIONS:

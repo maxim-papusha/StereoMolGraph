@@ -4,11 +4,10 @@ import sys
 from functools import cache
 from typing import (
     TYPE_CHECKING,
-    Any,
+    Final,
     Generic,
     Literal,
     Protocol,
-    TypeVar,
     cast,
     runtime_checkable,
 )
@@ -29,6 +28,9 @@ if TYPE_CHECKING:
 OInt = None | int
 "Optional Integer"
 
+Permutation = tuple[int, ...]
+"Index permutation for a descriptor's atom positions."
+
 A = TypeVar("A", bound=tuple[OInt, ...], covariant=True, default=tuple[OInt, ...])
 P = TypeVar(
     "P",
@@ -38,10 +40,13 @@ P = TypeVar(
 )
 
 
-def _reorder_atoms(atoms: A, permutation: tuple[OInt, ...]) -> A:
-    """Apply a complete index permutation to an atom tuple."""
-    indices = cast(tuple[int, ...], permutation)
-    return cast(A, tuple(atoms[i] for i in indices))
+def _reorder_atoms(atoms: A, permutation: Permutation | None = None) -> A:
+    """Build an atom tuple using a descriptor's shape-preserving permutation."""
+    reordered = (
+        tuple(atoms) if permutation is None else tuple(atoms[i] for i in permutation)
+    )
+    # Descriptor permutations preserve the arity and required atom positions.
+    return cast("A", reordered)
 
 
 @runtime_checkable
@@ -57,28 +62,28 @@ class Stereo(Protocol, Generic[A, P]):
     the central atom and ligand attachments.
     """
 
-    atoms: A
-    """Atoms are a order dependent tuple of integers."""
-
-    parity: P
-    """parity is a number that defines the orientation of the atoms. If None,
-        the relative orientation of the atoms is not defined.
-        If 0 the orientation is defined and part of a achiral stereochemistry.
-        If 1 or -1 the orientation is defined and part of a chiral stereochemistry.
-        """
+    @property
+    def atoms(self) -> A:
+        """Atom IDs and optional ligand placeholders in descriptor order."""
+        ...
 
     @property
-    def PERMUTATION_GROUP(self) -> Iterable[A]:
+    def parity(self) -> P | None:
+        """Orientation of the atoms, with None for an undefined orientation."""
+        ...
+
+    @property
+    def PERMUTATION_GROUP(self) -> Iterable[Permutation]:
         """Index permutations that preserve the same configuration."""
         ...
 
     @property
-    def INVERSION(self) -> A:
-        """Mirror index permutation, with identity for achiral descriptors."""
+    def INVERSION(self) -> Permutation | None:
+        """Mirror index permutation, when the descriptor has one."""
         ...
 
     @property
-    def ISOMERIZATIONS(self) -> Iterable[A]:
+    def ISOMERIZATIONS(self) -> Iterable[Permutation]:
         """Index reorderings for alternative ligand arrangements.
 
         Each entry represents a different arrangement up to symmetry and
@@ -88,9 +93,9 @@ class Stereo(Protocol, Generic[A, P]):
         """
         ...
 
-    def __init__(self, atoms: A, parity: P = None): ...
+    def __init__(self, atoms: A, parity: P | None = None): ...
 
-    def __eq__(self, other: Any) -> bool: ...
+    def __eq__(self, other: object) -> bool: ...
 
     def includes(self, other: object) -> bool:
         """Return whether this descriptor admits the candidate configuration."""
@@ -122,30 +127,32 @@ class BondStereo(Stereo[A, P], Protocol, Generic[A, P]):
 class _StereoMixin(Generic[A, P]):
     __slots__ = ("atoms", "parity", "_is_frozen")
 
-    PERMUTATION_GROUP: Iterable[A]
-    INVERSION: A
-    ISOMERIZATIONS: Iterable[A] = ()
-
-    atoms: A
-    parity: P
+    PERMUTATION_GROUP: Iterable[Permutation]
+    INVERSION: Permutation | None = None
+    ISOMERIZATIONS: Iterable[Permutation] = ()
+    _reference_parity: P
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.atoms}, {self.parity})"
 
-    def __init__(self, atoms: A, parity: P = None):
-        object.__setattr__(self, "_is_frozen", False)
-        atoms_tuple = cast(A, tuple(atoms))
-        assert len(atoms_tuple) == len(self.INVERSION)
-        object.__setattr__(self, "atoms", atoms_tuple)
-        object.__setattr__(self, "parity", parity)
+    def __init__(self, atoms: A, parity: P | None = None):
+        atoms_tuple = _reorder_atoms(atoms)
+        assert len(atoms_tuple) == len(next(iter(self.PERMUTATION_GROUP)))
+        self.atoms: Final[A] = atoms_tuple
+        self.parity: Final[P | None] = parity
         object.__setattr__(self, "_is_frozen", True)
 
-    def __setattr__(self, name: str, value: Any) -> None:
+    def __setattr__(self, name: str, value: object) -> None:
         if getattr(self, "_is_frozen", False):
             raise AttributeError(
                 f"{self.__class__.__name__} is immutable; cannot set {name!r}"
             )
         object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(
+            f"{self.__class__.__name__} is immutable; cannot delete {name!r}"
+        )
 
     def _perm_atoms(self) -> Iterator[A]:
         group = (
@@ -156,28 +163,23 @@ class _StereoMixin(Generic[A, P]):
         return (_reorder_atoms(self.atoms, perm) for perm in group)
 
     @classmethod
-    def _isomer_arrangements(cls) -> tuple[A, ...]:
-        """Return the reference ordering and the alternative arrangements."""
-        identity = cast(A, tuple(range(len(cls.INVERSION))))
-        return (identity, *cls.ISOMERIZATIONS)
-
-    @classmethod
     @cache
-    def _isomer_permutations(cls) -> tuple[A, ...]:
+    def _isomer_permutations(cls) -> tuple[Permutation, ...]:
         """Expand all isomers into equivalent orderings at the reference parity."""
-        arrangements = cls._isomer_arrangements()
-        if cls.INVERSION != arrangements[0]:
+        identity = tuple(range(len(next(iter(cls.PERMUTATION_GROUP)))))
+        arrangements = (identity, *cls.ISOMERIZATIONS)
+        if (inversion := cls.INVERSION) is not None:
             arrangements += tuple(
-                _reorder_atoms(ordering, cls.INVERSION) for ordering in arrangements
+                _reorder_atoms(ordering, inversion) for ordering in arrangements
             )
         orderings = {
             _reorder_atoms(ordering, symmetry)
             for ordering in arrangements
             for symmetry in cls.PERMUTATION_GROUP
         }
-        return tuple(sorted(orderings, key=lambda p: cast(tuple[int, ...], p)))
+        return tuple(sorted(orderings))
 
-    def get_isomers(self, enantiomers: bool = False) -> set[Self]:
+    def get_isomers(self, enantiomers: bool = False) -> Set[Self]:
         """Generate the reference arrangement, alternatives, and their mirrors.
 
         The input parity defines the reference, with defaults of 1 for chiral
@@ -187,17 +189,18 @@ class _StereoMixin(Generic[A, P]):
         If ``enantiomers`` is True, keep one representative per mirror pair.
         By default, return both members of each pair.
         """
-        arrangements = self._isomer_arrangements()
-        has_inversion = self.INVERSION != arrangements[0]
-        if len(arrangements) == 1 and not has_inversion:
+        alternatives = tuple(self.ISOMERIZATIONS)
+        has_inversion = self.INVERSION is not None
+        if not alternatives and not has_inversion:
             return {self}
         parity = self.parity
         if parity is None:
-            parity = cast(P, 1 if has_inversion else 0)
-        isomers = {
+            parity = self._reference_parity
+        isomers = {type(self)(self.atoms, parity)}
+        isomers.update(
             type(self)(_reorder_atoms(self.atoms, perm), parity)
-            for perm in arrangements
-        }
+            for perm in alternatives
+        )
         if not has_inversion:
             return isomers
         if not enantiomers:
@@ -215,52 +218,37 @@ class _StereoMixin(Generic[A, P]):
 
         Achiral and undefined descriptors return themselves.
         """
-        if self.parity in (None, 0):
+        if self.parity in (None, 0) or self.INVERSION is None:
             return self
         return type(self)(self._inverted_atoms(), self.parity)
 
     def _inverted_atoms(self) -> A:
         return _reorder_atoms(self.atoms, self.INVERSION)
 
-    def __eq__(self, other: Any) -> bool:
-        if type(self) is not type(other):
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _StereoMixin) or type(self) is not type(other):
             return NotImplemented
         s_atoms, o_atoms = self.atoms, other.atoms
+        parity, other_parity = self.parity, other.parity
 
-        if self.parity is None or other.parity is None:
+        if parity is None or other_parity is None:
             return (
-                self.parity is None
-                and other.parity is None
+                parity is None
+                and other_parity is None
                 and (o_atoms == s_atoms or o_atoms in self._perm_atoms())
             )
 
-        set_s_atoms = set(s_atoms)
-        set_o_atoms = set(o_atoms)
-
-        if self.parity in (1, -1):
-            if other.parity == 0:
+        if parity in (1, 0, -1):
+            if parity == 0 and other_parity in (1, -1):
                 return False
-
-            if len(s_atoms) != len(o_atoms) or not set_s_atoms.issuperset(set_o_atoms):
+            if parity != 0 and other_parity == 0:
                 return False
-
-            elif self.parity == other.parity:
-                return o_atoms == s_atoms or any(
-                    o_atoms == p for p in self._perm_atoms()
-                )
-
-            elif self.parity * -1 == other.parity:
-                return any(other._inverted_atoms() == p for p in self._perm_atoms())
-
-        if self.parity == 0:
-            if other.parity in (1, -1):
+            if len(s_atoms) != len(o_atoms) or not set(s_atoms).issuperset(o_atoms):
                 return False
-
-            if len(s_atoms) != len(o_atoms) or not set_s_atoms.issuperset(set_o_atoms):
-                return False
-
-            if self.parity == other.parity:
+            if parity == other_parity:
                 return o_atoms == s_atoms or o_atoms in self._perm_atoms()
+            if (parity, other_parity) in ((1, -1), (-1, 1)):
+                return other._inverted_atoms() in self._perm_atoms()
         raise RuntimeError(
             "This should not happen! "
             "Either the parity is not set correctly or the atoms are not "
@@ -274,14 +262,11 @@ class _StereoMixin(Generic[A, P]):
         includes its compatible defined configurations, including parity zero.
         The descriptor type, central atoms and ligand attachments must match.
         """
-        if type(self) is not type(other):
+        if not isinstance(other, _StereoMixin) or type(self) is not type(other):
             return False
-        candidate = cast("Self", other)
-        if self.parity is not None or candidate.parity is None:
-            return self == candidate
-        atoms = (
-            candidate._inverted_atoms() if candidate.parity == -1 else candidate.atoms
-        )
+        if self.parity is not None or other.parity is None:
+            return self == other
+        atoms = other._inverted_atoms() if other.parity == -1 else other.atoms
         return atoms in self._perm_atoms()
 
     def __hash__(self) -> int:
@@ -324,6 +309,7 @@ class Tetrahedral(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
+    _reference_parity = 1
     INVERSION = (0, 2, 1, 3, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
@@ -364,7 +350,7 @@ class SquarePlanar(
     :ivar parity: Stereochemistry
     """
 
-    INVERSION = (0, 1, 2, 3, 4)
+    _reference_parity = 0
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
         (0, 2, 3, 4, 1),
@@ -409,6 +395,7 @@ class TrigonalBipyramidal(
     :ivar parity: Stereochemistry
     """
 
+    _reference_parity = 1
     INVERSION = (0, 1, 2, 3, 5, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
@@ -451,6 +438,7 @@ class Octahedral(
          4  2  5                4   1  5
     """
 
+    _reference_parity = 1
     INVERSION = (0, 2, 1, 3, 4, 5, 6)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5, 6),
@@ -524,7 +512,7 @@ class PlanarBond(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
-    INVERSION = (0, 1, 2, 3, 4, 5)
+    _reference_parity = 0
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
         (1, 0, 2, 3, 5, 4),
@@ -558,6 +546,7 @@ class AtropBond(
 
     """
 
+    _reference_parity = 1
     INVERSION = (1, 0, 2, 3, 4, 5)
     # The C2 axis perpendicular to the bond (through its midpoint) maps
     # 0 -> 5, 1 -> 4, 2 -> 3 (and back), so its group is PlanarBond's.
@@ -583,17 +572,18 @@ class _RigidBondMixin(_StereoMixin[A, P]):
     __slots__ = ()
 
     @classmethod
-    def _isomer_permutations(cls) -> tuple[A, ...]:
+    @cache
+    def _isomer_permutations(cls) -> tuple[Permutation, ...]:
         return tuple(cls.PERMUTATION_GROUP)
 
-    def get_isomers(self, enantiomers: bool = False) -> set[Self]:
+    def get_isomers(self, enantiomers: bool = False) -> Set[Self]:
         """Return the single stored configuration of the rigid bond."""
         return {self}
 
 
 class RigidBond33(
     _RigidBondMixin[
-        tuple[OInt, OInt, OInt, int, int, OInt, OInt, OInt], None | Literal[1, -1]
+        tuple[OInt, OInt, OInt, int, int, OInt, OInt, OInt], None | Literal[1, 0, -1]
     ],
 ):
     r"""
@@ -616,9 +606,7 @@ class RigidBond33(
 
     """
 
-    parity = 0
     INVERSION = (0, 2, 1, 3, 4, 5, 7, 6)
-    _bond: Bond
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5, 6, 7),
         (5, 7, 6, 4, 3, 0, 2, 1),
@@ -637,7 +625,7 @@ class RigidBond33(
 
 class RigidBond23(
     _RigidBondMixin[
-        tuple[OInt, OInt, int, int, OInt, OInt, OInt], None | Literal[1, -1]
+        tuple[OInt, OInt, int, int, OInt, OInt, OInt], None | Literal[1, 0, -1]
     ],
 ):
     r"""
@@ -657,9 +645,7 @@ class RigidBond23(
            1        5
     """
 
-    parity = 0
     INVERSION = (0, 1, 2, 3, 4, 6, 5)
-    _bond: Bond
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5, 6),)
 
     @property
@@ -670,7 +656,7 @@ class RigidBond23(
 
 
 class RigidBond13(
-    _RigidBondMixin[tuple[OInt, int, int, OInt, OInt, OInt], None | Literal[1, -1]],
+    _RigidBondMixin[tuple[OInt, int, int, OInt, OInt, OInt], None | Literal[1, 0, -1]],
 ):
     r"""
     Represents a bond that cannot freely rotate::
@@ -689,9 +675,7 @@ class RigidBond13(
                    4
     """
 
-    parity = 0
     INVERSION = (0, 1, 2, 3, 5, 4)
-    _bond: Bond
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5),)
 
     @property
@@ -714,9 +698,6 @@ class RigidBond12(
                    4
     """
 
-    parity = 0
-    INVERSION = (0, 1, 2, 3, 4)
-    _bond: Bond
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4),)
 
     @property
