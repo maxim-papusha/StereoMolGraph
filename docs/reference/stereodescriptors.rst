@@ -1,64 +1,97 @@
 Stereodescriptors
-==================
+=================
 
-Stereodescriptors are standardized notations that precisely define the 3D spatial arrangement of atoms around a molecular center. These descriptors combine three key aspects of molecular geometry:
+Stereodescriptors describe the local arrangement of atoms around a
+stereogenic atom or bond. Each descriptor stores an ordered tuple of atom IDs
+and optional ligand placeholders. Descriptors are immutable and hashable.
 
-- **Hybridization state**
-- **Stereochemical configuration**
-- **Relative positioning** of substituents
+Parity and matching
+-------------------
 
-They serve as fundamental building blocks for representing molecular stereochemical perception in algorithms.
+The parity type aliases are available from ``stereomolgraph.stereodescriptors``.
 
+* ``ChiralParity`` accepts ``1`` and ``-1`` for the two signed orientations.
+* ``AchiralParity`` accepts ``0`` for a defined achiral configuration.
+* ``Parity`` combines both aliases. ``RigidBond13``, ``RigidBond23``, and
+  ``RigidBond33`` use it to also accept legacy parity ``0``.
 
-**Order Sensitivity**  
-Stereodescriptor assignments depend critically on the input order of ligand atoms.
+Each alias includes ``None`` for an undefined configuration. Defined and
+undefined configurations compare unequal. Use
+``stereo.includes(candidate)`` to test whether an undefined descriptor admits
+a candidate of the same concrete type. The central atom or bond and its
+ligand attachments must match. A defined descriptor uses equality for this
+check.
 
-**Permutation Invariance**  
-Within their defined symmetry group, stereodescriptors are invariant to permitted atom permutations.
+.. doctest::
 
-``stereo.includes(candidate)`` checks whether a descriptor admits a candidate
-configuration. Defined descriptors use equality. An undefined descriptor also
-admits compatible defined configurations of the same concrete type and ligand
-connectivity.
+   >>> from stereomolgraph.stereodescriptors import PlanarBond
+   >>> unknown = PlanarBond((0, 1, 2, 3, 4, 5))
+   >>> assigned = PlanarBond((1, 0, 2, 3, 4, 5), 0)
+   >>> unknown.includes(assigned), unknown == assigned
+   (True, False)
 
-``ISOMERIZATIONS`` lists one index reordering per alternative ligand arrangement
-up to symmetry and mirroring. For example, an entry can select a different
-axial pair. The reference arrangement is implicit, and ``PERMUTATION_GROUP``
-lists orderings that preserve a configuration.
+Permutations and isomers
+------------------------
 
-``get_isomers()`` builds the reference and alternative arrangements at the input
-parity. It uses ``1`` for undefined chiral descriptors or ``0`` for undefined
-achiral ones, then applies ``invert()`` to generate mirror partners. For signed
-descriptors, ``invert()`` applies the ``INVERSION`` index reordering and keeps
-the parity. This represents the same mirror as flipping the sign at the original
-atom ordering. Achiral descriptors use ``None`` for ``INVERSION``.
-Both mirror partners are included by default. Repeated ligands can make them
-equivalent. Pass ``enantiomers=True`` to keep one representative per mirror pair.
+A ``Permutation`` is a tuple of integer indices into ``atoms``.
+``PERMUTATION_GROUP`` lists orderings that preserve the configuration.
+``ISOMERIZATIONS`` lists one ordering per alternative arrangement up to symmetry
+and mirroring. The reference arrangement is implicit.
 
-For ``RigidBond12``, ``RigidBond13``, ``RigidBond23``, and ``RigidBond33``, the
-alternative arrangements come from internal rotation about the bond axis.
-The ligands at a two-ligand end exchange positions in a half-turn. At a
-three-ligand end they cycle in third-turns. These rotations keep ligands attached
-to the same end and preserve the cyclic order at three-ligand ends. With distinct
-ligands, the reference and alternative rotations give 2, 3, 6, and 3 discrete
-arrangements respectively, before adding mirror partners.
+``get_isomers()`` uses the descriptor's parity for the reference and alternative
+arrangements. When parity is undefined, it uses ``1`` if ``INVERSION`` is
+defined and ``0`` if ``INVERSION`` is ``None``.
 
+For signed configurations, ``invert()`` applies ``INVERSION`` to the atom order
+and preserves parity. This is equivalent to flipping the parity sign at the
+original atom ordering. With parity ``0`` or ``None``, ``invert()`` returns the
+input descriptor. By default, ``get_isomers()`` includes both members of each
+distinct mirror pair. Pass ``enantiomers=True`` to select one representative per
+pair. Equivalent configurations, including those with repeated ligands, appear
+once.
 
-**Chiral Centers**  
-Tetrahedral atoms and other chiral elements use ``1``/``-1`` parity to distinguish enantiomers.   
+Rigid-bond rotations
+--------------------
 
-**Achiral Centers**  
-Use parity ``0``   
+The rigid-bond descriptors enumerate discrete arrangements from internal
+rotation about the bond axis. A half-turn exchanges two ligand slots, and a
+third-turn cycles three. Each rotation preserves ligand attachment and the
+cyclic order of the three-ligand ends.
 
-**Special Case: ``None``**  
-The ``None`` parity is used for:  
-1. Represents unknown or unspecified stereochemistry  
-2. Allows non-enantiomeric rearrangements (e.g., square planar ligand exchange)  
-3. Functions as a stereochemical wildcard in substructure searching    
-        
+The counts below include the reference arrangement and assume distinct ligands.
+The mirror column uses signed parity for the chiral descriptors.
 
-When using stereodescriptors, remember they encode *local* configuration. Global molecular chirality emerges from combinations of local descriptors and molecular topology.
+.. list-table::
+   :header-rows: 1
 
+   * - Descriptor
+     - Rotational arrangements
+     - Arrangements with mirrors
+   * - :class:`~stereomolgraph.stereodescriptors.RigidBond12`
+     - 2
+     - 2
+   * - :class:`~stereomolgraph.stereodescriptors.RigidBond13`
+     - 3
+     - 6
+   * - :class:`~stereomolgraph.stereodescriptors.RigidBond23`
+     - 6
+     - 12
+   * - :class:`~stereomolgraph.stereodescriptors.RigidBond33`
+     - 3
+     - 6
+
+For ``RigidBond33``, rotating both ends together is already a symmetry. Cycling
+one end gives the two alternative relative arrangements.
+
+.. doctest::
+
+   >>> from stereomolgraph.stereodescriptors import RigidBond23
+   >>> bond = RigidBond23((0, 1, 2, 3, 4, 5, 6), 1)
+   >>> len(bond.get_isomers(enantiomers=True)), len(bond.get_isomers())
+   (6, 12)
+
+API reference
+-------------
 
 .. autoclass:: stereomolgraph.stereodescriptors.Stereo
     :no-index-entry:
@@ -84,39 +117,55 @@ When using stereodescriptors, remember they encode *local* configuration. Global
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.SquarePlanar
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.TrigonalBipyramidal
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.Octahedral
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.PlanarBond
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.AtropBond
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond12
+    :members:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond13
+    :members:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond23
+    :members:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond33
+    :members:

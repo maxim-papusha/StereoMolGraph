@@ -69,7 +69,7 @@ class Stereo(Protocol, Generic[A, P]):
 
     @property
     def parity(self) -> P | None:
-        """Orientation of the atoms, with None for an undefined orientation."""
+        """Signed orientation, zero for achiral, or None for undefined."""
         ...
 
     @property
@@ -79,7 +79,7 @@ class Stereo(Protocol, Generic[A, P]):
 
     @property
     def INVERSION(self) -> Permutation | None:
-        """Mirror index permutation, when the descriptor has one."""
+        """Mirror index permutation, with None for achiral descriptors."""
         ...
 
     @property
@@ -108,7 +108,10 @@ class Stereo(Protocol, Generic[A, P]):
         ...
 
     def get_isomers(self, enantiomers: bool = False) -> Set[Self]:
-        """Generate distinct isomers, or one per mirror pair if enantiomers is True."""
+        """Generate distinct isomers, including both mirror partners by default.
+
+        Pass ``enantiomers=True`` to keep one representative per mirror pair.
+        """
         ...
 
 
@@ -563,7 +566,7 @@ class RigidBond33(
     _StereoMixin[tuple[OInt, OInt, OInt, int, int, OInt, OInt, OInt], Parity],
 ):
     r"""
-    Represents a bond that cannot freely rotate::
+    Represents a rigid-bond arrangement with three ligands on each end::
 
             parity = 1
              0    5
@@ -609,7 +612,8 @@ class RigidBond23(
     _StereoMixin[tuple[OInt, OInt, int, int, OInt, OInt, OInt], Parity],
 ):
     r"""
-    Represents a bond that cannot freely rotate::
+    Represents a rigid-bond arrangement with two and three ligands::
+
             parity = 1
            0     4
             \    |
@@ -648,7 +652,8 @@ class RigidBond13(
     _StereoMixin[tuple[OInt, int, int, OInt, OInt, OInt], Parity],
 ):
     r"""
-    Represents a bond that cannot freely rotate::
+    Represents a rigid-bond arrangement with one and three ligands::
+
             parity = 1
           0     3
            \    |
@@ -683,7 +688,8 @@ class RigidBond12(
     _StereoMixin[tuple[OInt, int, int, OInt, OInt], AchiralParity],
 ):
     r"""
-    Represents a bond that cannot freely rotate::
+    Represents a rigid-bond arrangement with one and two ligands::
+
             parity = 0
           0         3
            \      /
