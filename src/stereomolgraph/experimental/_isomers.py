@@ -19,13 +19,13 @@ def generate_stereoisomers(
     """
     Generate all unique stereoisomers of a StereoMolGraph.
 
-    Stereoisomers are constructed by enumerating all combinations of
-    stereochemical parities. Only stereocenters with undefined parity
-    (``None``) are considered; predefined parities remain unchanged.
+    By default, enumerate configurations for descriptors with undefined parity
+    (``None``). The ``atoms`` and ``bonds`` arguments select specific sites.
+    Every result preserves the stereo at non-selected sites.
 
-    If ``enantiomers`` is ``False``, both enantiomers of each stereoisomer
-    are returned. Otherwise, only one representative per enantiomeric pair
-    is included.
+    Mirror pairs are considered when both members preserve non-selected stereo.
+    If ``enantiomers`` is ``False``, return both members of each such pair.
+    Otherwise, return one representative per pair.
 
     :param enantiomers: Whether to remove enantiomers.
     :param atoms: Optional subset of atoms to consider for stereoisomerism.
@@ -73,16 +73,28 @@ def generate_stereoisomers(
         if stereoisomer in seen:
             continue
 
-        enantiomer = stereoisomer.enantiomer()
-        enantiomer.freeze()
-
         seen.add(stereoisomer)
-        seen.add(enantiomer)
-
         yield stereoisomer.copy(frozen=False)
 
-        # enantiomers=False means include both members of each enantiomeric pair.
-        if not enantiomers and enantiomer != stereoisomer:
+        enantiomer = stereoisomer.enantiomer()
+        selected_atoms = {stereo.central_atom for stereo in a_stereos}
+        selected_bonds = {stereo.bond for stereo in b_stereos}
+        if any(
+            enantiomer.get_atom_stereo(atom) != stereo
+            for atom, stereo in graph.atom_stereo.items()
+            if atom not in selected_atoms
+        ) or any(
+            enantiomer.get_bond_stereo(bond) != stereo
+            for bond, stereo in graph.bond_stereo.items()
+            if bond not in selected_bonds
+        ):
+            continue
+
+        enantiomer.freeze()
+        if enantiomer in seen:
+            continue
+        seen.add(enantiomer)
+        if not enantiomers:
             yield enantiomer.copy(frozen=False)
 
 
@@ -96,14 +108,13 @@ def generate_fleeting_stereoisomers(
     Generate all unique fleeting stereoisomers of a
     StereoCondensedReactionGraph.
 
-    Stereoisomers are constructed by enumerating all combinations of
-    fleeting stereochemical parities. Only fleeting stereocenters with
-    undefined parity (``None``) are considered; predefined parities remain
-    unchanged.
+    Enumerate configurations for selected fleeting descriptors with undefined
+    parity (``None``). Preserve all other stereo, including the broken and
+    formed stages at selected sites.
 
-    If ``enantiomers`` is ``False``, both enantiomers of each fleeting
-    stereoisomer are returned. Otherwise, only one representative per
-    enantiomeric pair is included.
+    Mirror pairs are considered when both members preserve that fixed stereo.
+    If ``enantiomers`` is ``False``, return both members of each such pair.
+    Otherwise, return one representative per pair.
 
     :param enantiomers: Whether to remove enantiomers.
     :param atoms: Optional subset of atoms to consider for stereoisomerism.
@@ -160,21 +171,50 @@ def generate_fleeting_stereoisomers(
     ):
         stereoisomer = graph.copy()
         for a_stereo in a_stereos:
-            stereoisomer.set_atom_stereo_change(fleeting=a_stereo)
+            atom_stages = graph.atom_stereo_changes[a_stereo.central_atom]
+            stereoisomer.set_atom_stereo_change(
+                broken=atom_stages.get(Change.BROKEN),
+                fleeting=a_stereo,
+                formed=atom_stages.get(Change.FORMED),
+            )
         for b_stereo in b_stereos:
-            stereoisomer.set_bond_stereo_change(fleeting=b_stereo)
+            bond_stages = graph.bond_stereo_changes[b_stereo.bond]
+            stereoisomer.set_bond_stereo_change(
+                broken=bond_stages.get(Change.BROKEN),
+                fleeting=b_stereo,
+                formed=bond_stages.get(Change.FORMED),
+            )
 
         stereoisomer.freeze()
         if stereoisomer in seen:
             continue
 
-        enantiomer = stereoisomer.enantiomer()
-        enantiomer.freeze()
-
         seen.add(stereoisomer)
-        seen.add(enantiomer)
-
         yield stereoisomer
 
-        if not enantiomers and enantiomer != stereoisomer:
+        enantiomer = stereoisomer.enantiomer()
+        selected_atoms = {stereo.central_atom for stereo in a_stereos}
+        selected_bonds = {stereo.bond for stereo in b_stereos}
+        if (
+            enantiomer.stereo != graph.stereo
+            or any(
+                enantiomer.atom_stereo_changes[atom].get(stage) != stereo
+                for atom, stages in graph.atom_stereo_changes.items()
+                for stage, stereo in stages.items()
+                if stage != Change.FLEETING or atom not in selected_atoms
+            )
+            or any(
+                enantiomer.bond_stereo_changes[bond].get(stage) != stereo
+                for bond, stages in graph.bond_stereo_changes.items()
+                for stage, stereo in stages.items()
+                if stage != Change.FLEETING or bond not in selected_bonds
+            )
+        ):
+            continue
+
+        enantiomer.freeze()
+        if enantiomer in seen:
+            continue
+        seen.add(enantiomer)
+        if not enantiomers:
             yield enantiomer
