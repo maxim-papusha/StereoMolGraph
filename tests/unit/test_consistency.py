@@ -7,6 +7,7 @@ from stereomolgraph.coords import Geometry
 from stereomolgraph.graph2rdmol import stereo_mol_graph_to_rdmol
 from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph
 from stereomolgraph.stereodescriptors import (
+    AtropBond,
     Octahedral,
     TrigonalBipyramidal,
 )
@@ -360,3 +361,29 @@ class TestRDKitConversion:
         assert smg.bond_stereo
         for bond_stereo in smg.bond_stereo.values():
             assert bond_stereo.parity is not None
+
+    def test_atrop_bond_tags_follow_rdkit_neighbor_order(self):
+        graph = StereoMolGraph()
+        atoms = (20, 10, 30, 40, 60, 50)
+        for atom, element in zip(atoms, ("F", "Cl", "C", "C", "Br", "I"), strict=True):
+            graph.add_atom(atom, element)
+        for a, b in ((20, 30), (10, 30), (30, 40), (40, 60), (40, 50)):
+            graph.add_bond(a, b)
+
+        original = AtropBond(atoms, 1)
+        mirror = original.invert()
+        assert mirror.parity == original.parity
+        bond_stereo = rdkit.Chem.BondStereo
+        to_graph = RDMol2StereoMolGraph(use_atom_map_number=True, resonance=False)
+        for stereo, tag in (
+            (original, bond_stereo.STEREOATROPCW),
+            (mirror, bond_stereo.STEREOATROPCCW),
+            (AtropBond(atoms[::-1], 1), bond_stereo.STEREOATROPCW),
+        ):
+            graph.set_bond_stereo(stereo)
+            mol, atom_ids = stereo_mol_graph_to_rdmol(graph)
+            rd_indices = {atom_id: index for index, atom_id in atom_ids.items()}
+            bond = mol.GetBondBetweenAtoms(rd_indices[30], rd_indices[40])
+            assert bond.GetStereo() == tag
+            assert tuple(bond.GetStereoAtoms()) == (rd_indices[20], rd_indices[60])
+            assert to_graph(mol).get_bond_stereo(stereo.bond) == stereo
