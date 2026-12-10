@@ -4,17 +4,19 @@
 ## [unreleased]
 
 - Add `includes()` for matching undefined stereo.
-- Enumerate rigid-bond rotations and add optional mirror grouping to `get_isomers()`.
+- Enumerate rigid-bond rotations and group mirror pairs with `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - Remove `canonical_form()` from stereodescriptors.
+- Remove runtime write guards for descriptor fields. Treat `atoms` and `parity` as read-only.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 
 ### Fixed
 
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
-- Preserve fixed stereo during isomer generation. Mirror bond stereo and bond stereo changes in `enantiomer()`.
-- Preserve atropisomer configuration when exporting to RDKit.
+- Preserve fixed stereo during isomer generation, including broken and formed reaction stages.
+- Mirror bond stereo and bond stereo changes in `enantiomer()`.
+- Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 
 ## [0.0.21b]
 
