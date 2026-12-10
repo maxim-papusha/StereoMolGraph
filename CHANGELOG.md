@@ -6,8 +6,6 @@
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
-- Remove `canonical_form()` from stereodescriptors.
-- Remove runtime write guards for descriptor fields. Treat `atoms` and `parity` as read-only.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 
