@@ -3,7 +3,8 @@ from typing import Any, cast
 import pytest
 
 from stereomolgraph import StereoCondensedReactionGraph, StereoMolGraph
-from stereomolgraph.experimental import (
+from stereomolgraph import experimental
+from stereomolgraph.algorithms.isomers import (
     generate_fleeting_stereoisomers,
     generate_stereoisomers,
 )
@@ -41,10 +42,10 @@ def _undefined_fleeting_tetrahedral_graph() -> StereoCondensedReactionGraph:
     return graph
 
 
-def test_generate_stereoisomers_enantiomers_false_no_duplicates():
+def test_generate_stereoisomers_enantiomers_true_no_duplicates():
     graph = _undefined_tetrahedral_graph()
 
-    stereoisomers = list(generate_stereoisomers(graph, enantiomers=False))
+    stereoisomers = list(generate_stereoisomers(graph, enantiomers=True))
     unique_isomers = {g.copy(frozen=True) for g in stereoisomers}
 
     assert len(stereoisomers) == 2
@@ -58,10 +59,10 @@ def test_generate_stereoisomers_enantiomers_false_no_duplicates():
     assert configurations == {((0, 1, 2, 3, 4), 1), ((0, 2, 1, 3, 4), 1)}
 
 
-def test_generate_stereoisomers_enantiomers_true_one_representative():
+def test_generate_stereoisomers_enantiomers_false_one_representative():
     graph = _undefined_tetrahedral_graph()
 
-    stereoisomers = list(generate_stereoisomers(graph, enantiomers=True))
+    stereoisomers = list(generate_stereoisomers(graph, enantiomers=False))
     unique_isomers = {g.copy(frozen=True) for g in stereoisomers}
 
     assert len(stereoisomers) == 1
@@ -100,11 +101,11 @@ def test_enantiomer_pair_with_symmetry_equivalent_fixed_sites(graph_type, genera
     else:
         graph.set_atom_stereo(undefined)
 
-    first, second = generate(graph, enantiomers=False)
+    first, second = generate(graph, enantiomers=True)
     assert first != second
     assert first.enantiomer() == second
 
-    (representative,) = generate(graph, enantiomers=True)
+    (representative,) = generate(graph, enantiomers=False)
     assert representative in (first, second)
     for isomer in (first, second, representative):
         assert all(isomer.get_atom_stereo(s.central_atom) == s for s in fixed)
@@ -154,10 +155,10 @@ def test_generate_stereoisomers_preserves_fixed_bond_stereo():
     }
 
 
-def test_generate_fleeting_stereoisomers_enantiomers_false_no_duplicates():
+def test_generate_fleeting_stereoisomers_enantiomers_true_no_duplicates():
     graph = _undefined_fleeting_tetrahedral_graph()
 
-    stereoisomers = list(generate_fleeting_stereoisomers(graph, enantiomers=False))
+    stereoisomers = list(generate_fleeting_stereoisomers(graph, enantiomers=True))
     unique_isomers = {g.copy(frozen=True) for g in stereoisomers}
 
     assert len(stereoisomers) == 2
@@ -173,10 +174,10 @@ def test_generate_fleeting_stereoisomers_enantiomers_false_no_duplicates():
     assert configurations == {((0, 1, 2, 3, 4), 1), ((0, 2, 1, 3, 4), 1)}
 
 
-def test_generate_fleeting_stereoisomers_enantiomers_true_one_representative():
+def test_generate_fleeting_stereoisomers_enantiomers_false_one_representative():
     graph = _undefined_fleeting_tetrahedral_graph()
 
-    stereoisomers = list(generate_fleeting_stereoisomers(graph, enantiomers=True))
+    stereoisomers = list(generate_fleeting_stereoisomers(graph, enantiomers=False))
     unique_isomers = {g.copy(frozen=True) for g in stereoisomers}
 
     assert len(stereoisomers) == 1
@@ -191,7 +192,7 @@ def test_generate_fleeting_stereoisomers_preserves_defined_atrop_bond():
     graph.set_atom_stereo_change(fleeting=Tetrahedral((0, 1, 2, 3, 4), None))
 
     isomers = list(
-        generate_fleeting_stereoisomers(graph, enantiomers=False, bonds=(atrop.bond,))
+        generate_fleeting_stereoisomers(graph, enantiomers=True, bonds=(atrop.bond,))
     )
 
     assert len(isomers) == 2
@@ -220,3 +221,33 @@ def test_generate_fleeting_stereoisomers_preserves_broken_and_formed(enantiomers
     assert all(s[Change.BROKEN] == broken for s in stages)
     assert all(s[Change.FORMED] == formed for s in stages)
     assert {s[Change.FLEETING] for s in stages} == {broken, formed}
+
+
+@pytest.mark.parametrize(
+    ("make_graph", "generate", "legacy", "default_count"),
+    [
+        (
+            _undefined_tetrahedral_graph,
+            generate_stereoisomers,
+            experimental.generate_stereoisomers,
+            2,
+        ),
+        (
+            _undefined_fleeting_tetrahedral_graph,
+            generate_fleeting_stereoisomers,
+            experimental.generate_fleeting_stereoisomers,
+            1,
+        ),
+    ],
+)
+def test_experimental_flag_migration(make_graph, generate, legacy, default_count):
+    graph = make_graph()
+    for old_args, new_args, count in [
+        ((), (), default_count),
+        ((False,), (True,), 2),
+        ((True,), (False,), 1),
+    ]:
+        with pytest.warns(DeprecationWarning, match=generate.__name__):
+            old_isomers = list(legacy(graph, *old_args))
+        assert len(old_isomers) == count
+        assert old_isomers == list(generate(graph, *new_args))
