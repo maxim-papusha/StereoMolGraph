@@ -171,7 +171,10 @@ def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Generator of the Circular Stereo Algorithm for StereoMolGraph :cite:`papusha2026circular`."""
+    """Run the Circular Stereo Algorithm for StereoMolGraph.
+
+    See :cite:`papusha2026circular`.
+    """
 
     n_atoms = len(smg.atoms)
     if atom_labels is not None:
@@ -388,9 +391,10 @@ def circular_stereo_generator(
         for ids, nbrs, pair, d in zip(
             no_stereo_atoms, no_stereo_nbrs, no_stereo_pairs, i_no_stereo
         ):
-            pair[:, 0] = atom_hash[ids]
-            pair[:, 1] = numpy_int_multiset_hash(atom_hash[nbrs])
-            d[:] = _numpy_int_tuple_hash(pair)
+            # Use the same tuple order as circular_generator.
+            numpy_int_multiset_hash(atom_hash[nbrs], out=pair[:, 0])
+            pair[:, 1] = atom_hash[ids]
+            _numpy_int_tuple_hash(pair, out=d)
 
         # bond stereo
         if count != 0:
