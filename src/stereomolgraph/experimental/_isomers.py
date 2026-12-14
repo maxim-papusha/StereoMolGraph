@@ -23,9 +23,8 @@ def generate_stereoisomers(
     (``None``). The ``atoms`` and ``bonds`` arguments select specific sites.
     Every result preserves the stereo at non-selected sites.
 
-    Mirror pairs are considered when both members preserve non-selected stereo.
-    If ``enantiomers`` is ``False``, return both members of each such pair.
-    Otherwise, return one representative per pair.
+    If ``enantiomers`` is ``True``, return one representative per mirror pair,
+    including pairs related by a permutation of equivalent fixed sites.
 
     :param enantiomers: Whether to remove enantiomers.
     :param atoms: Optional subset of atoms to consider for stereoisomerism.
@@ -76,7 +75,11 @@ def generate_stereoisomers(
         seen.add(stereoisomer)
         yield stereoisomer.copy(frozen=False)
 
-        enantiomer = stereoisomer.enantiomer()
+        enantiomer = stereoisomer.enantiomer().freeze()
+        if enantiomers:
+            seen.add(enantiomer)
+            continue
+
         selected_atoms = {stereo.central_atom for stereo in a_stereos}
         selected_bonds = {stereo.bond for stereo in b_stereos}
         if any(
@@ -90,12 +93,10 @@ def generate_stereoisomers(
         ):
             continue
 
-        enantiomer.freeze()
         if enantiomer in seen:
             continue
         seen.add(enantiomer)
-        if not enantiomers:
-            yield enantiomer.copy(frozen=False)
+        yield enantiomer.copy(frozen=False)
 
 
 def generate_fleeting_stereoisomers(
@@ -112,9 +113,8 @@ def generate_fleeting_stereoisomers(
     parity (``None``). Preserve all other stereo, including the broken and
     formed stages at selected sites.
 
-    Mirror pairs are considered when both members preserve that fixed stereo.
-    If ``enantiomers`` is ``False``, return both members of each such pair.
-    Otherwise, return one representative per pair.
+    If ``enantiomers`` is ``True``, return one representative per mirror pair,
+    including pairs related by a permutation of equivalent fixed sites.
 
     :param enantiomers: Whether to remove enantiomers.
     :param atoms: Optional subset of atoms to consider for stereoisomerism.
@@ -192,7 +192,11 @@ def generate_fleeting_stereoisomers(
         seen.add(stereoisomer)
         yield stereoisomer
 
-        enantiomer = stereoisomer.enantiomer()
+        enantiomer = stereoisomer.enantiomer().freeze()
+        if enantiomers:
+            seen.add(enantiomer)
+            continue
+
         selected_atoms = {stereo.central_atom for stereo in a_stereos}
         selected_bonds = {stereo.bond for stereo in b_stereos}
         if (
@@ -212,9 +216,7 @@ def generate_fleeting_stereoisomers(
         ):
             continue
 
-        enantiomer.freeze()
         if enantiomer in seen:
             continue
         seen.add(enantiomer)
-        if not enantiomers:
-            yield enantiomer
+        yield enantiomer

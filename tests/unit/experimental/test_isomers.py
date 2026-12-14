@@ -68,6 +68,48 @@ def test_generate_stereoisomers_enantiomers_true_one_representative():
     assert len(unique_isomers) == 1
 
 
+@pytest.mark.parametrize(
+    ("graph_type", "generate"),
+    [
+        (StereoMolGraph, generate_stereoisomers),
+        (StereoCondensedReactionGraph, generate_fleeting_stereoisomers),
+    ],
+)
+def test_enantiomer_pair_with_symmetry_equivalent_fixed_sites(graph_type, generate):
+    graph = graph_type()
+    graph.add_atom(0, "N")
+    # Two equivalent CHFCl arms carry opposite configurations. The CHBrI arm
+    # stays in place when the fixed arms are exchanged.
+    for center, ligands in [
+        (1, ("H", "F", "Cl")),
+        (5, ("H", "F", "Cl")),
+        (9, ("H", "Br", "I")),
+    ]:
+        graph.add_atom(center, "C")
+        graph.add_bond(0, center)
+        for atom, element in enumerate(ligands, start=center + 1):
+            graph.add_atom(atom, element)
+            graph.add_bond(center, atom)
+
+    fixed = (Tetrahedral((1, 0, 2, 3, 4), 1), Tetrahedral((5, 0, 6, 7, 8), -1))
+    for stereo in fixed:
+        graph.set_atom_stereo(stereo)
+    undefined = Tetrahedral((9, 0, 10, 11, 12), None)
+    if isinstance(graph, StereoCondensedReactionGraph):
+        graph.set_atom_stereo_change(fleeting=undefined)
+    else:
+        graph.set_atom_stereo(undefined)
+
+    first, second = generate(graph, enantiomers=False)
+    assert first != second
+    assert first.enantiomer() == second
+
+    (representative,) = generate(graph, enantiomers=True)
+    assert representative in (first, second)
+    for isomer in (first, second, representative):
+        assert all(isomer.get_atom_stereo(s.central_atom) == s for s in fixed)
+
+
 def _graph_with_atom_and_bond_stereo() -> tuple[StereoMolGraph, AtropBond]:
     graph = _undefined_tetrahedral_graph()
     for atom, element in enumerate(("H", "Cl", "C", "C", "F", "I"), start=5):
