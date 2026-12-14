@@ -171,7 +171,10 @@ def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Generator of the Circular Stereo Algorithm for StereoMolGraph :cite:`papusha2026circular`."""
+    """Run the Circular Stereo Algorithm for StereoMolGraph.
+
+    See :cite:`papusha2026circular`.
+    """
 
     n_atoms = len(smg.atoms)
     if atom_labels is not None:
@@ -389,8 +392,15 @@ def circular_stereo_generator(
             no_stereo_atoms, no_stereo_nbrs, no_stereo_pairs, i_no_stereo
         ):
             pair[:, 0] = atom_hash[ids]
-            pair[:, 1] = numpy_int_multiset_hash(atom_hash[nbrs])
-            d[:] = _numpy_int_tuple_hash(pair)
+            if nbrs.shape[1] == 1:
+                # Both directions share the unordered pair hash. Complement it
+                # when the center has the higher color to distinguish the two.
+                pair[:, 1] = atom_hash[nbrs[:, 0]]
+                numpy_int_multiset_hash(pair, out=d)
+                np.bitwise_not(d, out=d, where=pair[:, 0] > pair[:, 1])
+            else:
+                pair[:, 1] = numpy_int_multiset_hash(atom_hash[nbrs])
+                _numpy_int_tuple_hash(pair, out=d)
 
         # bond stereo
         if count != 0:

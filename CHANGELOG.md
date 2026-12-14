@@ -5,6 +5,9 @@
 
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
+- Fix a circular stereo hash collision that could make graph equality raise for
+  two-atom molecules such as HCl. Stereo fingerprint values may change for
+  graphs with terminal atoms.
 
 ## [0.0.21b]
 
