@@ -171,7 +171,7 @@ def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Generator of the Circular Stereo Algorithm for StereoMolGraph :cite:`papusha2026circular`."""
+    """Run the Circular Stereo Algorithm :cite:`papusha2026circular`."""
 
     n_atoms = len(smg.atoms)
     if atom_labels is not None:
@@ -670,6 +670,31 @@ def circular_fingerprint(
     return fp
 
 
+def _atom_set_representatives(
+    graph: StereoMolGraph,
+    colors_by_radius: Iterator[np.ndarray],
+    center_indices: np.ndarray,
+) -> Iterator[np.ndarray]:
+    atoms = tuple(graph.atoms)
+    centers = [(atoms[index], index) for index in center_indices]
+    neighbors = graph.neighbors
+    atom_sets = {atom: frozenset((atom,)) for atom in atoms}
+
+    for colors in colors_by_radius:
+        # A radius-r atom set is the union of the radius-(r-1) sets of
+        # the center and its neighbors. All atoms can belong to these sets.
+        atom_sets = {
+            atom: atom_sets[atom].union(*(atom_sets[n] for n in neighbors[atom]))
+            for atom in atoms
+        }
+        representatives: dict[frozenset[int], np.int64] = {}
+        for center, index in centers:
+            atom_set = atom_sets[center]
+            color = colors[index]
+            representatives[atom_set] = min(color, representatives.get(atom_set, color))
+        yield np.fromiter(representatives.values(), dtype=np.int64)
+
+
 def circular_stereo_fingerprint(
     graph: StereoMolGraph,
     radius: int = 3,
@@ -677,6 +702,8 @@ def circular_stereo_fingerprint(
     count: bool = True,
     accumulate: bool = True,
     include_hydrogens: bool = False,
+    *,
+    deduplicate_atom_sets: bool = False,
 ) -> np.ndarray:
     """Build a circular stereo fingerprint for a molecular graph.
 
@@ -685,33 +712,50 @@ def circular_stereo_fingerprint(
     If ``include_hydrogens`` is ``False``, atom environments centered on
     hydrogens are excluded.
 
+    With ``deduplicate_atom_sets=True``, eligible centers whose environments
+    contain the same atom IDs within the same bond radius contribute one
+    identifier. The smallest unfolded identifier is retained for each group.
+    Hydrogen atoms can still belong to an environment around an eligible center.
+
     :param graph: Molecular graph to fingerprint.
     :param radius: Maximum refinement radius to include.
     :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
+        return unfolded integer identifiers.
+    :param count: Count occurrences instead of recording presence.
     :param accumulate: Whether to include identifiers from all radii up to
         ``radius`` instead of only the final radius.
     :param include_hydrogens: Whether to include hydrogen-centered
         environments.
+    :param deduplicate_atom_sets: Whether to retain one identifier per atom set
+        at each radius before folding.
     """
     gen = circular_stereo_generator(graph)
 
     # Skip iteration 0 (atom types only) — start from radius 1
     next(gen)
 
-    all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
-
-    if include_hydrogens:
+    all_colors: list[np.ndarray] | deque[np.ndarray] = (
+        [] if accumulate else deque(maxlen=1)
+    )
+    if deduplicate_atom_sets:
+        center_indices = (
+            np.arange(len(graph.atoms))
+            if include_hydrogens
+            else np.flatnonzero(np.asarray(graph.atom_types) != 1)
+        )
+        colors_by_radius = (colors for _, colors in zip(range(radius), gen))
+        all_colors.extend(
+            _atom_set_representatives(graph, colors_by_radius, center_indices)
+        )
+    elif include_hydrogens:
         for colors, _r in zip(gen, range(1, radius + 1)):
             all_colors.append(colors.copy() if accumulate else colors)
-
-    elif not include_hydrogens:
+    else:
         non_hydrogens = np.array(
             [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
         )
         for colors, _r in zip(gen, range(1, radius + 1)):
-            # colors is always copied because of fancy indexing
+            # colors is always copied because of fancy indexing.
             all_colors.append(colors[non_hydrogens])
 
     if not all_colors:

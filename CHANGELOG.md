@@ -5,6 +5,7 @@
 
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
+- Added optional per-radius atom-set deduplication to circular stereo fingerprints.
 
 ## [0.0.21b]
 
