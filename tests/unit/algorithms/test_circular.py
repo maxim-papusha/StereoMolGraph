@@ -2,10 +2,38 @@ import numpy as np
 import pytest
 
 from stereomolgraph.algorithms.circular import (
+    circular_fingerprint,
+    circular_generator,
     circular_stereo_fingerprint,
     circular_stereo_generator,
 )
-from stereomolgraph.graphs import StereoMolGraph
+from stereomolgraph.graphs import MolGraph, StereoMolGraph
+
+
+def test_circular_fingerprint_deduplicates_a_three_membered_ring():
+    graph = MolGraph()
+    for atom, element in [(42, "C"), (17, "O"), (12, "C")]:
+        graph.add_atom(atom, element)
+    graph.add_bond(42, 17)
+    graph.add_bond(17, 12)
+    graph.add_bond(12, 42)
+
+    gen = circular_generator(graph)
+    atom_types = next(gen).copy()
+    radius_one = next(gen).copy()
+    # Three singleton atom sets at radius zero, one shared ring at radius one.
+    expected = np.append(atom_types, radius_one.min())
+    counts = circular_fingerprint(
+        graph, radius=1, n_bits=64, deduplicate_atom_sets=True
+    )
+    np.testing.assert_array_equal(counts, np.bincount(expected % 64, minlength=64))
+
+    kwargs = {"radius": 1, "n_bits": 0, "include_hydrogens": True, "accumulate": False}
+    np.testing.assert_array_equal(circular_fingerprint(graph, **kwargs), radius_one)
+    np.testing.assert_array_equal(
+        circular_fingerprint(graph, deduplicate_atom_sets=True, **kwargs),
+        [radius_one.min()],
+    )
 
 
 @pytest.mark.parametrize("accumulate", [True, False])
