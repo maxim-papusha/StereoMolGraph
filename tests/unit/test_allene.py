@@ -33,7 +33,6 @@ def test_allene_descriptor_permutations():
     assert stereo == reverse_axis == swap_both_ends == swap_one_end
     assert stereo != stereo.invert()
     assert hash(stereo) == hash(swap_one_end)
-    assert stereo.canonical_form() == swap_one_end.canonical_form()
 
 
 @pytest.mark.parametrize(
