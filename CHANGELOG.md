@@ -8,6 +8,7 @@
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
+- Speed up atom orbit computation by pruning equivalent VF2++ branches.
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
   graphs containing bonded atoms without defined atom stereo.
