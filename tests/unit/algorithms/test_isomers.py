@@ -43,6 +43,19 @@ def test_molecular_mirror_pairs_and_explicit_selection():
     assert all(g.atom_stereo == first.atom_stereo for g in by_bond)
 
 
+def test_ordinary_generation_preserves_reaction_stages():
+    graph = _graph(StereoCondensedReactionGraph)
+    site = Tetrahedral((0, 1, 2, 3, 4))
+    broken = AtropBond((5, 6, 7, 8, 9, 10), 1)
+    graph.set_atom_stereo(site)
+    graph.set_bond_stereo_change(broken=broken, formed=broken.invert())
+
+    first, second = generate_stereoisomers(graph)
+    assert {first.atom_stereo[0], second.atom_stereo[0]} == site.get_isomers()
+    for isomer in (first, second):
+        assert isomer.bond_stereo_changes == graph.bond_stereo_changes
+
+
 def test_fleeting_generation_preserves_assigned_stages():
     graph = _graph(StereoCondensedReactionGraph)
     fixed = Tetrahedral((0, 1, 2, 3, 4), 1)

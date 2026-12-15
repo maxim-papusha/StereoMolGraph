@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from itertools import chain, product
 from typing import TypeVar
 
@@ -20,6 +20,21 @@ def _assignments(
     for atom_stereo in product(*atom_options):
         for bond_stereo in product(*bond_options):
             yield atom_stereo, bond_stereo
+
+
+def _fixed_stereo(
+    graph: StereoMolGraph, selected: Collection[AtomId | Bond] = ()
+) -> Iterator[Stereo | None]:
+    """Include reaction stages even when enumerating ordinary stereo sites."""
+    for site, stereo in graph.stereo.items():
+        if site not in selected:
+            yield stereo
+    if isinstance(graph, StereoCondensedReactionGraph):
+        # Selected fleeting sites have undefined parity and cannot block a mirror.
+        for stages in chain(
+            graph.atom_stereo_changes.values(), graph.bond_stereo_changes.values()
+        ):
+            yield from stages.values()
 
 
 def _unique_isomers(
@@ -73,7 +88,7 @@ def generate_stereoisomers(
         and (bonds is not None or stereo.parity is None)
     ]
     selected = {s.central_atom for s in atom_sites} | {s.bond for s in bond_sites}
-    fixed = (s for site, s in graph.stereo.items() if site not in selected)
+    fixed = _fixed_stereo(graph, selected)
 
     def candidates() -> Iterator[StereoMolGraph]:
         for atom_stereos, bond_stereos in _assignments(atom_sites, bond_sites):
@@ -113,12 +128,6 @@ def generate_fleeting_stereoisomers(
         and (stereo := stages.get(Change.FLEETING)) is not None
         and stereo.parity is None
     ]
-    # Selected sites have undefined parity, so only fixed stereo can change here.
-    changes = chain(
-        graph.atom_stereo_changes.values(), graph.bond_stereo_changes.values()
-    )
-    stages = (s for site in changes for s in site.values())
-    fixed = chain(graph.stereo.values(), stages)
 
     def candidates() -> Iterator[StereoCondensedReactionGraph]:
         for atom_stereos, bond_stereos in _assignments(atom_sites, bond_sites):
@@ -131,4 +140,4 @@ def generate_fleeting_stereoisomers(
                 bond_changes[Change.FLEETING] = bond_stereo
             yield isomer
 
-    yield from _unique_isomers(candidates(), enantiomers, fixed)
+    yield from _unique_isomers(candidates(), enantiomers, _fixed_stereo(graph))
