@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator
+    from collections.abc import Callable, Collection, Iterator, Sequence
     from typing import Literal, TypeVar
 
     from stereomolgraph.graphs import (
@@ -675,7 +675,9 @@ def _circular_fingerprint(
     else:
         identifiers = (colors[center_indices] for _, colors in colors_by_radius)
 
-    all_colors = list(identifiers) if accumulate else deque(identifiers, maxlen=1)
+    all_colors: Sequence[np.ndarray] = (
+        list(identifiers) if accumulate else deque(identifiers, maxlen=1)
+    )
     fp = np.concatenate(all_colors) if all_colors else np.empty(0, dtype=np.int64)
     if n_bits:
         return modulo_fold(fp, n_bits, count=count)
