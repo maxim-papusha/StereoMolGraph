@@ -3,7 +3,6 @@
 
 ## [unreleased]
 
-- Fix the final radius selected by circular fingerprints when all atom centers are included.
 - Added allene support. Stereo hashes and fingerprints may change.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
