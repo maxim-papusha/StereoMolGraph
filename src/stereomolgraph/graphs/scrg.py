@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
+from itertools import chain
 from types import MappingProxyType
 from typing import Generic, Optional
 
@@ -407,14 +408,13 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
     def enantiomer(self) -> Self:
         """Return a mirror image, including changes in atom and bond stereo."""
         enantiomer = super().enantiomer()
-        for atom_changes in enantiomer._atom_stereo_change.values():
-            for change, atom_stereo in atom_changes.items():
-                if atom_stereo is not None:
-                    atom_changes[change] = atom_stereo.invert()
-        for bond_changes in enantiomer._bond_stereo_change.values():
-            for change, bond_stereo in bond_changes.items():
-                if bond_stereo is not None:
-                    bond_changes[change] = bond_stereo.invert()
+        for stages in chain(
+            enantiomer._atom_stereo_change.values(),
+            enantiomer._bond_stereo_change.values(),
+        ):
+            for change, stereo in stages.items():
+                if stereo is not None:
+                    stages[change] = stereo.invert()
         return enantiomer
 
     @override

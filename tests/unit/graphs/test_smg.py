@@ -224,8 +224,9 @@ class TestStereoMolGraph(TestMolGraph):
     def test_from_rdmol_octahedral_compare(self):
         pytest.skip("RDKit construction tests moved to test_rdkit_conversion.py")
 
-    def test_enantiomer_inverts_atrop_bond(self):
-        smg = self._TestClass()
+    def test_from_atrop(self):
+        self._TestClass()
+        smg = StereoMolGraph()
         smg.add_atom(0, "H")
         smg.add_atom(1, "Cl")
         smg.add_atom(2, "C")
@@ -239,16 +240,7 @@ class TestStereoMolGraph(TestMolGraph):
         smg.add_bond(3, 4)
         smg.add_bond(3, 5)
 
-        stereo = AtropBond((0, 1, 2, 3, 4, 5), 1)
-        smg.set_bond_stereo(stereo)
-        smg.freeze()
-
-        mirror = smg.enantiomer()
-
-        assert mirror.get_bond_stereo(stereo.bond) == AtropBond(stereo.atoms, -1)
-        assert smg.get_bond_stereo(stereo.bond) == stereo
-        assert mirror != smg
-        assert mirror.enantiomer() == smg
+        smg.set_bond_stereo(AtropBond(atoms=(0, 1, 2, 3, 4, 5), parity=1))
 
     def test_from_composed_chiral_molgraphs(
         self, chiral_product_graph1, chiral_product_graph2

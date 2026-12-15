@@ -18,13 +18,7 @@ def generate_stereoisomers(
     atoms: None | Iterable[AtomId] = None,
     bonds: None | Iterable[Bond] = None,
 ) -> Iterator[StereoMolGraph]:
-    """Generate stereoisomers using the deprecated experimental convention.
-
-    False (default) yields both compatible enantiomers. True yields one
-    representative per pair. When migrating to
-    :func:`stereomolgraph.algorithms.isomers.generate_stereoisomers`, invert
-    any explicit ``enantiomers`` value. An omitted flag can stay omitted.
-    """
+    """Legacy API. Set ``enantiomers=True`` to keep one isomer per mirror pair."""
     return isomers.generate_stereoisomers(graph, not enantiomers, atoms, bonds)
 
 
@@ -38,11 +32,5 @@ def generate_fleeting_stereoisomers(
     atoms: None | Iterable[AtomId] = None,
     bonds: None | Iterable[Bond] = None,
 ) -> Iterator[StereoCondensedReactionGraph]:
-    """Generate fleeting stereoisomers using the deprecated experimental convention.
-
-    True (default) yields one representative per pair. False yields both
-    compatible enantiomers. When migrating to
-    :func:`stereomolgraph.algorithms.isomers.generate_fleeting_stereoisomers`,
-    invert any explicit ``enantiomers`` value. An omitted flag can stay omitted.
-    """
+    """Legacy API. Set ``enantiomers=False`` to include both compatible mirrors."""
     return isomers.generate_fleeting_stereoisomers(graph, not enantiomers, atoms, bonds)

@@ -3,8 +3,7 @@
 
 ## [unreleased]
 
-- Add `generate_stereoisomers` and `generate_fleeting_stereoisomers` to `stereomolgraph.algorithms.isomers`. In both functions, `enantiomers=True` yields both compatible mirror forms and `False` yields one representative per pair, including pairs related by exchanging equivalent fixed sites.
-- Deprecate the two `stereomolgraph.experimental` generators. When migrating, invert any explicit `enantiomers` value. Omitting the flag in either API yields both compatible mirror forms for molecules and one representative per pair for fleeting stereoisomers.
+- Move stereoisomer generation to `stereomolgraph.algorithms.isomers`. When migrating from `experimental`, flip any explicit `enantiomers` flag.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
@@ -17,8 +16,7 @@
 ### Fixed
 
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
-- Preserve fixed stereo during isomer generation, including broken and formed reaction stages.
-- Mirror bond stereo and bond stereo changes in `enantiomer()`.
+- Preserve fixed stereo during generation. Mirror bond stereo and reaction stages in `enantiomer()`.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 
 ## [0.0.21b]

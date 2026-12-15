@@ -287,9 +287,8 @@ class StereoMolGraph(MolGraph):
     def enantiomer(self) -> Self:
         """Return a copy with the atom and bond stereochemistry mirrored."""
         enantiomer = self.copy()
-        for atom in self.atoms:
-            if stereo := self.get_atom_stereo(atom):
-                enantiomer.set_atom_stereo(stereo.invert())
+        for atom_stereo in self.atom_stereo.values():
+            enantiomer.set_atom_stereo(atom_stereo.invert())
         for bond_stereo in self.bond_stereo.values():
             enantiomer.set_bond_stereo(bond_stereo.invert())
         return enantiomer
