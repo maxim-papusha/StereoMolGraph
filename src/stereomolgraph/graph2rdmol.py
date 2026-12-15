@@ -368,27 +368,43 @@ def stereo_mol_graph_to_rdmol(
                 rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREONONE)
 
         elif isinstance(b_stereo, AtropBond):
-            if (a1, a2) == (new_a1, new_a2):
-                rd_bond.SetStereoAtoms(
-                    map_num_idx_dict[b_stereo.atoms[0]],
-                    map_num_idx_dict[b_stereo.atoms[4]],
+            # RDKit reads the tag relative to the lowest-index neighbor at each end.
+            begin, end = rd_bond.GetBeginAtom(), rd_bond.GetEndAtom()
+            left, right = [
+                sorted(
+                    neighbor.GetIdx()
+                    for neighbor in atom.GetNeighbors()
+                    if neighbor.GetIdx() != opposite.GetIdx()
                 )
-                if b_stereo.parity == 1:
-                    rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOATROPCW)
-                elif b_stereo.parity == -1:
-                    rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOATROPCCW)
+                for atom, opposite in ((begin, end), (end, begin))
+            ]
+            if not (1 <= len(left) <= 2 and 1 <= len(right) <= 2):
+                raise ValueError(
+                    f"Expected one or two ligands at each end of {b_stereo}"
+                )
+            rd_bond.SetStereoAtoms(left[0], right[0])
+            if b_stereo.parity is None:
+                continue
 
-            elif (a1, a2) == (new_a2, new_a1):
-                rd_bond.SetStereoAtoms(
-                    map_num_idx_dict[b_stereo.atoms[4]],
-                    map_num_idx_dict[b_stereo.atoms[0]],
-                )
-                if b_stereo.parity == 1:
-                    rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOATROPCCW)
-                elif b_stereo.parity == -1:
-                    rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOATROPCW)
+            reference = AtropBond(
+                (
+                    idx_map_num_dict[left[0]],
+                    idx_map_num_dict[left[1]] if len(left) == 2 else None,
+                    new_a1,
+                    new_a2,
+                    idx_map_num_dict[right[0]],
+                    idx_map_num_dict[right[1]] if len(right) == 2 else None,
+                ),
+                1,
+            )
+            if b_stereo == reference:
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOATROPCW)
+            elif b_stereo == reference.invert():
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOATROPCCW)
             else:
-                raise Exception(f"something wrong with {b_stereo}")
+                raise ValueError(
+                    f"Ligand ordering does not match RDKit bond for {b_stereo}"
+                )
 
     if generate_bond_orders:
         mol = set_bond_orders(
