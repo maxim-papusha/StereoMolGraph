@@ -5,6 +5,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import TypeVar
 
 from stereomolgraph import AtomId, Bond, StereoMolGraph
+from stereomolgraph.algorithms._automorphism import automorphism_generators
 from stereomolgraph.algorithms.circular import color_refine_smg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.stereodescriptors import (
@@ -70,8 +71,14 @@ def atom_automorphism_classes(
     smg: StereoMolGraph,
     mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
 ) -> dict[AtomId, set[AtomId]]:
+    """Return each atom's orbit under stereo-preserving automorphisms.
+
+    By default, a pruned VF2++ search supplies generators. Taking the transitive
+    closure of their atom pairs gives the same orbits as full enumeration.
+    If mappings are supplied, only those mappings contribute to the partition.
+    """
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        mappings = automorphism_generators(smg)
 
     return get_automorphism_classes(
         smg.atoms,
