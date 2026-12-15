@@ -95,7 +95,6 @@ def mol_graph_to_rdmol(
 ) -> tuple[Chem.rdchem.RWMol, dict[RDKitAtomId, AtomId]]:
     mol = Chem.RWMol()
 
-    atom_types_strings = []
     idx_map_num_dict = {}
 
     for atom in graph.atoms:
@@ -103,10 +102,15 @@ def mol_graph_to_rdmol(
         if atom_type is None:
             raise RuntimeError(atom, graph.atoms, graph.atom_types)
         rd_atom = Chem.Atom(SYMBOLS[atom_type])
+        isotope = graph.get_atom_isotope(atom)
+        if isotope > 65535:
+            raise ValueError(
+                f"Isotope {isotope} on atom {atom} exceeds RDKit's limit of 65535"
+            )
+        rd_atom.SetIsotope(isotope)
         rd_atom.SetNoImplicit(True)
         atom_index = mol.AddAtom(rd_atom)
         idx_map_num_dict[atom_index] = atom
-        atom_types_strings.append(atom_type)
         try:
             mol.GetAtomWithIdx(atom_index).SetAtomMapNum(atom)
         except OverflowError as e:
@@ -147,12 +151,7 @@ def stereo_mol_graph_to_rdmol(
         -1: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL_CCW,
         None: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL,
     }
-    mol, idx_map_num_dict = mol_graph_to_rdmol(
-        graph,
-        generate_bond_orders=generate_bond_orders,
-        allow_charged_fragments=allow_charged_fragments,
-        charge=charge,
-    )
+    mol, idx_map_num_dict = mol_graph_to_rdmol(graph)
 
     map_num_idx_dict: dict[AtomId, RDKitAtomId] = {
         v: k for k, v in idx_map_num_dict.items()
@@ -322,50 +321,29 @@ def stereo_mol_graph_to_rdmol(
         assert {a1, a2} == {new_a1, new_a2}
 
         if isinstance(b_stereo, PlanarBond):
-            # mol.GetAtomWithIdx(rd_a1).SetHybridization(Chem.HybridizationType.SP2)
-            # mol.GetAtomWithIdx(rd_a2).SetHybridization(Chem.HybridizationType.SP2)
- 
             if b_stereo.parity is None:
                 rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOANY)
                 continue
 
-            if (a1, a2) == (new_a2, new_a1):
-                b_stereo = b_stereo.__class__(
-                    atoms=tuple(b_stereo.atoms[i] for i in (4, 5, 3, 2, 0, 1)),
-                    parity=b_stereo.parity,
-                )
-                rd_bond.SetBondType(Chem.BondType.DOUBLE)
-
-            if b_stereo.atoms[0] and b_stereo.atoms[4]:
-                rd_bond.SetStereoAtoms(
-                    map_num_idx_dict[b_stereo.atoms[0]],
-                    map_num_idx_dict[b_stereo.atoms[4]],
-                )
-                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOZ)
-            elif b_stereo.atoms[1] and b_stereo.atoms[5]:
-                rd_bond.SetStereoAtoms(
-                    map_num_idx_dict[b_stereo.atoms[1]],
-                    map_num_idx_dict[b_stereo.atoms[5]],
-                )
-                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOZ)
-            elif b_stereo.atoms[0] and b_stereo.atoms[5]:
-                rd_bond.SetStereoAtoms(
-                    map_num_idx_dict[b_stereo.atoms[0]],
-                    map_num_idx_dict[b_stereo.atoms[5]],
-                )
-                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOE)
-            elif b_stereo.atoms[1] and b_stereo.atoms[4]:
-                rd_bond.SetStereoAtoms(
-                    map_num_idx_dict[b_stereo.atoms[1]],
-                    map_num_idx_dict[b_stereo.atoms[4]],
-                )
-                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOE)
-
+            left_top, left_bottom, _, _, right_top, right_bottom = b_stereo.atoms
+            # Prefer a pair on the same side when both substituents are present.
+            for left, right, stereo in (
+                (left_top, right_top, Chem.BondStereo.STEREOZ),
+                (left_bottom, right_bottom, Chem.BondStereo.STEREOZ),
+                (left_top, right_bottom, Chem.BondStereo.STEREOE),
+                (left_bottom, right_top, Chem.BondStereo.STEREOE),
+            ):
+                if left is None or right is None:
+                    continue
+                if a1 != new_a1:
+                    left, right = right, left
+                rd_bond.SetStereoAtoms(map_num_idx_dict[left], map_num_idx_dict[right])
+                rd_bond.SetStereo(stereo)
+                break
             else:
-                raise Exception(f"something wrong with {b_stereo}")
-
-            if b_stereo.parity is None:
-                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREONONE)
+                raise ValueError(
+                    f"Planar stereo needs a substituent at each end: {b_stereo}"
+                )
 
         elif isinstance(b_stereo, AtropBond):
             # RDKit reads the tag relative to the lowest-index neighbor at each end.
@@ -411,8 +389,14 @@ def stereo_mol_graph_to_rdmol(
             graph=graph,
             mol=mol,
             idx_map_num_dict=idx_map_num_dict,
+            allow_charged_fragments=allow_charged_fragments,
+            charge=charge,
         )
 
+    mol.UpdatePropertyCache(strict=False)
+    if generate_bond_orders:
+        # SMILES uses directions on the single bonds next to a stereogenic double bond.
+        Chem.SetDoubleBondNeighborDirections(mol)
     return mol, idx_map_num_dict
 
 

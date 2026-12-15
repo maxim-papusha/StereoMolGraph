@@ -33,7 +33,11 @@ def mol_graph_from_rdmol(
         id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
     for atom in rdmol.GetAtoms():
-        graph.add_atom(id_atom_map[atom.GetIdx()], atom.GetSymbol())
+        graph.add_atom(
+            id_atom_map[atom.GetIdx()],
+            atom.GetSymbol(),
+            isotope=atom.GetIsotope(),
+        )
 
     for bond in rdmol.GetBonds():
         graph.add_bond(
@@ -177,7 +181,11 @@ class RDMol2StereoMolGraph:
             id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
         for atom in rdmol.GetAtoms():
-            graph.add_atom(id_atom_map[atom.GetIdx()], atom.GetSymbol())
+            graph.add_atom(
+                id_atom_map[atom.GetIdx()],
+                atom.GetSymbol(),
+                isotope=atom.GetIsotope(),
+            )
 
         for bond in rdmol.GetBonds():
             graph.add_bond(
@@ -262,13 +270,16 @@ class RDMol2StereoMolGraph:
                 continue
             graph.set_atom_stereo(atom_stereo)
 
-        for bond in (
-            b
-            for b in rdmol.GetBonds()
-            if (rd_bond_stereo := b.GetStereo()) in self._rd_atrop.keys()
-            or b.GetIsAromatic()
-            or b.GetBondType() == Chem.rdchem.BondType.DOUBLE
-        ):
+        for bond in rdmol.GetBonds():
+            rd_bond_stereo = bond.GetStereo()
+            if not (
+                rd_bond_stereo in self._rd_atrop
+                or rd_bond_stereo in self._rd_planar_invert
+                or bond.GetIsAromatic()
+                or bond.GetBondType() == Chem.BondType.DOUBLE
+            ):
+                continue
+
             bond_stereo: BondStereo
 
             begin_idx: int = bond.GetBeginAtomIdx()
@@ -288,10 +299,7 @@ class RDMol2StereoMolGraph:
             if len(neighbors_begin) > 2 or len(neighbors_end) > 2:
                 continue
 
-            if (
-                rd_bond_stereo == Chem.BondStereo.STEREOATROPCW
-                or rd_bond_stereo == Chem.BondStereo.STEREOATROPCCW
-            ):
+            if rd_bond_stereo in self._rd_atrop:
                 atrop_parity = self._rd_atrop[rd_bond_stereo]
                 stereo_atoms = [a for a in bond.GetStereoAtoms()]
 
@@ -330,45 +338,28 @@ class RDMol2StereoMolGraph:
                 assert len(bond_atoms) == 6
                 bond_stereo = AtropBond(bond_atoms, atrop_parity)
 
-            elif rd_bond_stereo in (
-                Chem.BondStereo.STEREOZ,
-                Chem.BondStereo.STEREOE,
-            ):
-                invert = {
-                    Chem.BondStereo.STEREOZ: False,
-                    Chem.BondStereo.STEREOE: True,
-                }[rd_bond_stereo]
+            elif rd_bond_stereo in self._rd_planar_invert:
+                begin_stereo_atom, end_stereo_atom = bond.GetStereoAtoms()
+                other_begin = next(
+                    (a for a in neighbors_begin if a != begin_stereo_atom), None
+                )
+                other_end = next(
+                    (a for a in neighbors_end if a != end_stereo_atom), None
+                )
 
-                begin_stereo_atom: int
-                end_stereo_atom: int
-                begin_stereo_atom, end_stereo_atom = [a for a in bond.GetStereoAtoms()]
-                begin_non_stereo_nbr = (
-                    None
-                    if len(neighbors_begin) == 1
-                    else [a for a in neighbors_begin if a != begin_stereo_atom][0]
-                )
-                end_non_stereo_nbr = (
-                    None
-                    if len(neighbors_end) == 1
-                    else [a for a in neighbors_end if a != end_stereo_atom][0]
-                )
+                # PlanarBond puts the same-side substituents in slots 0 and 4.
+                if self._rd_planar_invert[rd_bond_stereo]:
+                    begin_stereo_atom, other_begin = other_begin, begin_stereo_atom
 
                 bond_atoms_idx = (
                     begin_stereo_atom,
-                    begin_non_stereo_nbr,
+                    other_begin,
                     begin_idx,
                     end_idx,
                     end_stereo_atom,
-                    end_non_stereo_nbr,
+                    other_end,
                 )
-                assert len(bond_atoms_idx) == 6
-
-                assert len(bond_atoms_idx) == 6
-
-                bond_atoms = tuple([id_atom_map.get(a) for a in bond_atoms_idx])
-
-                if invert:
-                    bond_atoms = tuple([bond_atoms[i] for i in (1, 0, 2, 3, 4, 5)])
+                bond_atoms = tuple(id_atom_map.get(a) for a in bond_atoms_idx)
                 assert len(bond_atoms) == 6
                 bond_stereo = PlanarBond(bond_atoms, 0)
 
@@ -376,7 +367,7 @@ class RDMol2StereoMolGraph:
                 bond.GetBondType() == Chem.rdchem.BondType.DOUBLE
                 and rd_bond_stereo == Chem.BondStereo.STEREONONE
             ):
-                # Find rings with bond begin_idx-end_idx, sort by aromatic first then size
+                # Sort rings containing the bond by aromaticity and size.
                 rings = [
                     (
                         all(
@@ -476,13 +467,22 @@ class RDMol2StereoMolGraph:
         }
     )
 
-    _rd_atrop: ClassVar[Mapping[Chem.BondStereo, None | Literal[-1, 1]]] = (
-        MappingProxyType(
-            {
-                Chem.BondStereo.STEREOATROPCW: 1,
-                Chem.BondStereo.STEREOATROPCCW: -1,
-            }
-        )
+    # Older supported RDKit versions have no atropisomer bond stereo tags.
+    _rd_atrop: ClassVar[Mapping[Chem.BondStereo, Literal[-1, 1]]] = MappingProxyType(
+        {
+            Chem.BondStereo.names[name]: parity
+            for name, parity in (("STEREOATROPCW", 1), ("STEREOATROPCCW", -1))
+            if name in Chem.BondStereo.names
+        }
+    )
+
+    _rd_planar_invert: ClassVar[Mapping[Chem.BondStereo, bool]] = MappingProxyType(
+        {
+            Chem.BondStereo.STEREOZ: False,
+            Chem.BondStereo.STEREOCIS: False,
+            Chem.BondStereo.STEREOE: True,
+            Chem.BondStereo.STEREOTRANS: True,
+        }
     )
 
     _tbp_atom_order_permutation_dict = MappingProxyType(
