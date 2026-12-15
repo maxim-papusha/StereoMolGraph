@@ -71,8 +71,9 @@ When using stereodescriptors, remember they encode *local* configuration. Global
 An allene descriptor is stored at the central atom of a C=C=C unit.
 Its two terminal atoms are one bond away; the four substituents whose
 order defines axial stereochemistry are two bonds away. Consequently,
-the circular stereo algorithm first distinguishes its two orientations
-at **aggregation radius 2**, not radius 1.
+the earliest aggregation radius that can distinguish the orientations is
+**2**. If two substituents on one end have the same initial color, their
+surroundings can distinguish them at a later radius.
 
 RDKit objects can represent this with the central atom's
 ``CHI_ALLENE`` tag and ``_chiralPermutation`` (1 or 2 for the

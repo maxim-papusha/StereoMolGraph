@@ -12,6 +12,7 @@ from stereomolgraph.graphs.mg import AtomId, MolGraph
 from stereomolgraph.graphs.scrg import StereoCondensedReactionGraph
 from stereomolgraph.graphs.smg import StereoMolGraph
 from stereomolgraph.periodic_table import SYMBOLS
+from stereomolgraph.rdmol2graph import _allene_from_neighbors
 from stereomolgraph.stereodescriptors import (
     Allene,
     AtropBond,
@@ -60,11 +61,33 @@ def set_bond_orders(
     allow_charged_fragments=False,
     charge=0,
 ) -> Chem.rdchem.RWMol:
+    allenes = (
+        [st for st in graph.atom_stereo.values() if isinstance(st, Allene)]
+        if isinstance(graph, StereoMolGraph)
+        else []
+    )
+    valence_graph = graph
+    if allenes:
+        # The connectivity solver starts every bond as single. Reserve the
+        # known pi bonds and any implicit terminal H as occupied valences.
+        valence_graph = MolGraph(graph)
+        hydrogen = max(graph.atoms) + 1
+        for stereo in allenes:
+            for carbon in stereo.atoms[:3]:
+                for _ in range(4 - len(valence_graph.neighbors[carbon])):
+                    valence_graph.add_atom(hydrogen, "H")
+                    valence_graph.add_bond(carbon, hydrogen)
+                    hydrogen += 1
+
     bo = connectivity2bond_orders(
-        graph=graph,
+        graph=valence_graph,
         allow_charged_fragments=allow_charged_fragments,
         charge=charge,
     )
+    for stereo in allenes:
+        center, end1, end2 = stereo.atoms[:3]
+        for end in (end1, end2):
+            bo.bond_order[frozenset((center, end))] = 2
 
     # Map atom identifiers to RDKit indices in the constructed molecule
     map_num_idx_dict: dict[AtomId, RDKitAtomId] = {
@@ -148,12 +171,7 @@ def stereo_mol_graph_to_rdmol(
         -1: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL_CCW,
         None: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL,
     }
-    mol, idx_map_num_dict = mol_graph_to_rdmol(
-        graph,
-        generate_bond_orders=generate_bond_orders,
-        allow_charged_fragments=allow_charged_fragments,
-        charge=charge,
-    )
+    mol, idx_map_num_dict = mol_graph_to_rdmol(graph)
 
     map_num_idx_dict: dict[AtomId, RDKitAtomId] = {
         v: k for k, v in idx_map_num_dict.items()
@@ -213,44 +231,25 @@ def stereo_mol_graph_to_rdmol(
                 rd_stereo = rd_tetrahedral[a_stereo.parity * -1]
             rd_atom.SetChiralTag(rd_stereo)
 
-        elif a_stereo is not None and isinstance(a_stereo, Allene):
-            # RDKit's allene permutation is relative to bond traversal order.
-            ends = [n.GetIdx() for n in rd_atom.GetNeighbors()]
-            if len(ends) != 2:
-                raise ValueError("An allene center must have two terminal atoms")
-
-            ligands: list[int | None] = []
-            for end in ends:
-                terminal_atom = mol.GetAtomWithIdx(end)
-                side = [
-                    idx_map_num_dict[n.GetIdx()]
-                    for n in terminal_atom.GetNeighbors()
-                    if n.GetIdx() != atom_idx
-                ]
-                if len(side) == 1:
-                    side.append(None)
-                    terminal_atom.SetNoImplicit(False)
-                if len(side) != 2:
-                    raise ValueError(
-                        "Each allene terminal atom needs two substituents"
-                    )
-                ligands.extend(side)
-                mol.GetBondBetweenAtoms(atom_idx, end).SetBondType(
-                    Chem.BondType.DOUBLE
-                )
-
-            basis = Allene(
-                (atom, *(idx_map_num_dict[end] for end in ends), *ligands), 1
-            )
-            if a_stereo.parity is None:
-                permutation = 0
-            elif a_stereo == basis:
+        elif isinstance(a_stereo, Allene):
+            basis = _allene_from_neighbors(rd_atom, idx_map_num_dict, 1)
+            # Check the ligand pairs even when the descriptor has no parity.
+            oriented = Allene(a_stereo.atoms, a_stereo.parity or 1)
+            if oriented == basis:
                 permutation = 1
-            elif a_stereo == basis.invert():
+            elif oriented == basis.invert():
                 permutation = 2
             else:
                 raise ValueError("Allene stereo atoms do not match connectivity")
+            if a_stereo.parity is None:
+                permutation = 0
 
+            for end in rd_atom.GetNeighbors():
+                mol.GetBondBetweenAtoms(atom_idx, end.GetIdx()).SetBondType(
+                    Chem.BondType.DOUBLE
+                )
+                if end.GetDegree() == 2:
+                    end.SetNoImplicit(False)
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
             rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
 
@@ -437,6 +436,8 @@ def stereo_mol_graph_to_rdmol(
             graph=graph,
             mol=mol,
             idx_map_num_dict=idx_map_num_dict,
+            allow_charged_fragments=allow_charged_fragments,
+            charge=charge,
         )
 
     return mol, idx_map_num_dict

@@ -147,20 +147,25 @@ class _StereoMixin(Generic[A, P]):
         return atoms  # type: ignore[return-value]
 
     def canonical_form(self) -> tuple:
+        # Placeholders sort before any atom ID, including negative IDs.
+        def atom_key(atom: OInt) -> tuple[bool, int]:
+            return (atom is not None, atom if atom is not None else 0)
+
+        def order(atoms):
+            return tuple(map(atom_key, atoms))
+
         if self.parity == 1 or self.parity == 0:
-            canon_atoms = min(self._perm_atoms())
+            canon_atoms = min(self._perm_atoms(), key=order)
             ret_parity = self.parity
         elif self.parity == -1:
             atoms = self._inverted_atoms()
             canon_atoms = min(
-                tuple([atoms[i] for i in perm]) for perm in self.PERMUTATION_GROUP
+                (tuple(atoms[i] for i in perm) for perm in self.PERMUTATION_GROUP),
+                key=order,
             )
             ret_parity = 1
         elif self.parity is None:
-            canon_atoms = min(
-                tuple([self.atoms[i] for i in perm])
-                for perm in itertools.permutations(range(len(self.atoms)))
-            )
+            canon_atoms = tuple(sorted(self.atoms, key=atom_key))
             ret_parity = None
         else:
             raise RuntimeError("Parity should be 1, -1, 0 or None")

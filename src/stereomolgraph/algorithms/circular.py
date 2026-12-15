@@ -9,7 +9,7 @@ import numpy as np
 from stereomolgraph.stereodescriptors import Allene
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
     from typing import Literal, TypeVar
 
     from stereomolgraph.graphs import (
@@ -175,6 +175,10 @@ def circular_stereo_generator(
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
     """Run the Circular Stereo Algorithm for StereoMolGraph.
 
+    Allene centers use ordinary bonded-neighbor colors at every radius.
+    Their stereo descriptor enters at radius two because its ligands are
+    two bonds away.
+
     See :cite:`papusha2026circular`.
     """
 
@@ -210,13 +214,13 @@ def circular_stereo_generator(
     id_arr_dict[-1] = None
 
     grouped_atom_stereo: dict = defaultdict(list)
+    allene_stereo = []
     atoms_with_atom_stereo: set[int] = set()
     atoms_with_bond_stereo: set[int] = set()
 
     grouped_bond_stereo: dict = defaultdict(list)
 
     as_atoms = []
-    as_radii = []
     as_perm_atoms = []
     as_nbr_atoms = []
 
@@ -240,11 +244,11 @@ def circular_stereo_generator(
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
             )
 
-            grouped_atom_stereo[stereo.PERMUTATION_GROUP].append((atom, nbr_atoms))
-
-            if not isinstance(stereo, Allene):
+            if isinstance(stereo, Allene):
+                allene_stereo.append((atom, nbr_atoms))
+            else:
+                grouped_atom_stereo[stereo.PERMUTATION_GROUP].append((atom, nbr_atoms))
                 atoms_with_atom_stereo.add(atom)
-            # Allene centers also receive ordinary one-bond aggregation.
 
     for bond, stereo in smg.bond_stereo.items():
         if stereo.parity is not None:
@@ -259,10 +263,8 @@ def circular_stereo_generator(
 
     atoms_without_atom_stereo = set(smg.atoms) - atoms_with_atom_stereo
 
-    # Atoms without an atom-stereo descriptor have no stereo: their neighbors
-    # form an unordered multiset, hashed directly instead of enumerating the
-    # full permutation group (infeasible for high coordination). Atoms with the
-    # same number of neighbors are grouped for vectorized multiset hashing.
+    # Atoms without one-bond atom stereo, including allene centers, hash their
+    # bonded neighbors as a multiset. Group by degree for vectorized hashing.
     no_stereo_by_degree = defaultdict(list)
     for atom in atoms_without_atom_stereo:
         nbrs = [arr_id_dict[a] for a in smg.bonded_to(atom)]
@@ -282,7 +284,6 @@ def circular_stereo_generator(
             dtype=np.int16,
         )
         as_atoms.append(atom_arr_ids)
-        as_radii.append(2 if perm_group == Allene.PERMUTATION_GROUP else 1)
 
         nbr_atoms = np.array(
             [
@@ -310,6 +311,15 @@ def circular_stereo_generator(
                 i_atom_stereo[stereo_id : stereo_id + 1]
             )
             # by reference
+
+    if allene_stereo:
+        allene_ids = np.array([arr_id_dict[atom] for atom, _ in allene_stereo])
+        allene_atom_ids = np.array(
+            [[arr_id_dict[atom] for atom in atoms] for _, atoms in allene_stereo]
+        )
+        allene_permutations = allene_atom_ids[..., Allene.PERMUTATION_GROUP]
+        allene_perm_hashes = np.empty(allene_permutations.shape[:2], dtype=np.int64)
+        allene_hash_pairs = np.empty((len(allene_ids), 2), dtype=np.int64)
 
     # no_stereo atoms: one direct multiset-hash descriptor each
     i_no_stereo = []
@@ -365,40 +375,25 @@ def circular_stereo_generator(
             )
         # by reference
 
-    i_atoms_with_n_stereo = []  # atoms, i_stereo, group
-
-    pntr = sorted(
-        ((id, ptr) for id, ptr in stereo_hash_pointer.items() if ptr),
-        key=lambda x: len(x[1]),
+    atom_groups = []
+    pointers = sorted(
+        ((atom, ptrs) for atom, ptrs in stereo_hash_pointer.items() if ptrs),
+        key=lambda item: len(item[1]),
     )
-
-    for key, group in itertools.groupby(pntr, key=lambda x: len(x[1])):
-        group = list(group)
-
-        ids = []
-        pntr_groups = []
-        for id, ptrs in group:
-            ids.append(id)
-            pntr_groups.append(ptrs)
-
+    for n_descriptors, group in itertools.groupby(
+        pointers, key=lambda item: len(item[1])
+    ):
+        ids, pointer_lists = zip(*group)
         atoms = np.array(ids, dtype=np.int16)
-        i_hash = np.empty((len(pntr_groups), key), dtype=np.int64)
-        i_atoms_with_n_stereo.append((atoms, i_hash, pntr_groups))
+        hashes = np.empty((len(atoms), n_descriptors), dtype=np.int64)
+        atom_groups.append((atoms, hashes, pointer_lists))
 
-    for count in itertools.count(1, 1):
+    for radius in itertools.count(1):
         # atom stereo
-        for perm_atoms, a_perm_nbrs, a_perm, a, aggregation_radius in zip(
-            as_perm_atoms, i_a_perm_nbrs, i_a_perm, i_a, as_radii
+        for perm_atoms, a_perm_nbrs, a_perm, a in zip(
+            as_perm_atoms, i_a_perm_nbrs, i_a_perm, i_a
         ):
-            if aggregation_radius == 2 and count == 1:
-                # No allene parity at radius one.
-                a.fill(0)
-                continue
-            # In iteration r, atom_hash is radius r-1 and
-            # prev_atom_hash is radius r-2. Allene ligands are
-            # two bonds away, so use the delayed colors.
-            source = prev_atom_hash if aggregation_radius == 2 else atom_hash
-            _numpy_int_tuple_hash(source[perm_atoms], out=a_perm)
+            _numpy_int_tuple_hash(atom_hash[perm_atoms], out=a_perm)
             numpy_int_multiset_hash(a_perm, out=a)
 
         # no_stereo atoms
@@ -411,36 +406,44 @@ def circular_stereo_generator(
             _numpy_int_tuple_hash(pair, out=d)
 
         # bond stereo
-        if count != 0:
-            for perm_atoms, b_perm_nbrs, b_perm, b in zip(
-                bs_perm_atoms, i_b_perm_nbrs, i_b_perm, i_b
-            ):
-                _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm)
-                numpy_int_multiset_hash(b_perm, out=b)
+        for perm_atoms, b_perm_nbrs, b_perm, b in zip(
+            bs_perm_atoms, i_b_perm_nbrs, i_b_perm, i_b
+        ):
+            _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm)
+            numpy_int_multiset_hash(b_perm, out=b)
 
-        for (
-            atoms,
-            i_stereo,
-            ptr_lsts,
-        ) in i_atoms_with_n_stereo:  # atoms, i_stereo, group
-            prev_atom_hash[:] = atom_hash[:]
+        use_allene_stereo = bool(allene_stereo) and radius >= 2
+        if use_allene_stereo:
+            # Allene ligands are two bonds away, so use radius-(r-2) colors.
+            _numpy_int_tuple_hash(
+                prev_atom_hash[allene_permutations], out=allene_perm_hashes
+            )
+            numpy_int_multiset_hash(allene_perm_hashes, out=allene_hash_pairs[:, 1])
 
+        # Preserve the complete radius-(r-1) coloring before writing radius r.
+        prev_atom_hash[:] = atom_hash
+        for atoms, i_stereo, ptr_lsts in atom_groups:
             i_stereo[:] = np.asarray(
                 [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
             )
             atom_hash[atoms] = numpy_int_multiset_hash(i_stereo)
+
+        if use_allene_stereo:
+            allene_hash_pairs[:, 0] = atom_hash[allene_ids]
+            atom_hash[allene_ids] = _numpy_int_tuple_hash(allene_hash_pairs)
+
         atom_hash_view = atom_hash[:-1].view()
         atom_hash_view.setflags(write=False)
         assert n_atoms == len(atom_hash_view)
         yield atom_hash_view
 
 
-def _reaction_generator(
+def _reaction_component_colors(
     graph: CondensedReactionGraph,
     generator: Callable,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
     max_iter: int | None = None,
-) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
+) -> Iterator[np.ndarray]:
     if hasattr(graph, "atom_stereo_changes") and hasattr(graph, "bond_stereo_changes"):
         ts = cast("StereoCondensedReactionGraph", graph).ts(
             infer_non_fleeting_stereo=False
@@ -460,9 +463,7 @@ def _reaction_generator(
         generator(ts, atom_labels=atom_labels),
     ]
 
-    stacked: np.ndarray | None = None
-    hash_buf: np.ndarray | None = None
-
+    stacked = np.empty((n_atoms, len(color_iters)), dtype=np.int64)
     counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
     for _ in counter:
         for axis, it in enumerate(color_iters):
@@ -470,16 +471,21 @@ def _reaction_generator(
             assert len(color) == n_atoms, (
                 f"len(color): {len(color)}, n_atoms: {n_atoms}, axis: {axis}"
             )
-            if stacked is None:
-                stacked = np.empty((*color.shape, 3), dtype=np.int64)
-                hash_buf = np.empty(color.shape, dtype=np.int64)
             np.copyto(stacked[..., axis], color)
+        yield stacked
 
-        assert stacked is not None and hash_buf is not None
+
+def _reaction_generator(
+    graph: CondensedReactionGraph,
+    generator: Callable,
+    atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    max_iter: int | None = None,
+) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
+    hash_buf = np.empty(graph.n_atoms, dtype=np.int64)
+    for stacked in _reaction_component_colors(graph, generator, atom_labels, max_iter):
         hashed = _numpy_int_tuple_hash(stacked, out=hash_buf)
         hash_view = hashed.view()
         hash_view.setflags(write=False)
-        assert len(hash_view) == n_atoms
         yield hash_view
 
 
@@ -510,45 +516,36 @@ def reaction_circular_stereo_generator(
 
 
 def _color_refine(
-    graph: MolGraph,
-    generator: Callable,
+    color_iters: Iterator[np.ndarray],
+    n_atoms: int,
     max_iter: int | None = None,
-    atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
-) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    sm_generator = generator(graph, atom_labels=atom_labels)
+    stable_rounds: int = 1,
+) -> np.ndarray:
+    atom_hash = next(color_iters)
+    if n_atoms == 0:
+        return atom_hash
 
-    n_atoms = graph.n_atoms
+    def class_counts(colors):
+        return tuple(np.unique(column).size for column in colors.reshape(n_atoms, -1).T)
 
-    atom_hash = next(sm_generator)
-    n_atom_classes = np.unique(atom_hash).shape[0]
+    n_atom_classes = class_counts(atom_hash)
+    unchanged_rounds = 0
 
-    # An allene can first contribute stereochemical information at radius two.
-    # A radius-one coloring plateau (or all distinct colors) is premature.
-    minimum_radius = 1
-    if generator is circular_stereo_generator and any(
-        isinstance(stereo, Allene) and stereo.parity is not None
-        for stereo in graph.atom_stereo.values()
-    ):
-        minimum_radius = 2
-
-    counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
-    for radius in counter:
-        atom_hash = next(sm_generator)
-        new_n_classes = np.unique(atom_hash).shape[0]
-        if radius >= minimum_radius and new_n_classes == n_atom_classes:
-            break
-        elif radius >= minimum_radius and new_n_classes == n_atoms:
-            break
-        elif new_n_classes < n_atom_classes:
+    counter = itertools.count(1) if max_iter is None else range(1, max_iter + 1)
+    for _ in counter:
+        atom_hash = next(color_iters)
+        new_n_classes = class_counts(atom_hash)
+        if any(new < old for new, old in zip(new_n_classes, n_atom_classes)):
             raise RuntimeError("Number of atom classes decreased.")
-        elif new_n_classes > n_atoms:
-            raise RuntimeError(
-                "Number of atom classes exceeded number of atoms."
-                f"n_classes: {new_n_classes} and n_atoms: {n_atoms}, "
-                f"old_classes{n_atom_classes}"
-            )
-        else:
-            n_atom_classes = new_n_classes
+
+        unchanged_rounds = (
+            unchanged_rounds + 1 if new_n_classes == n_atom_classes else 0
+        )
+        if unchanged_rounds == stable_rounds or (
+            stable_rounds == 1 and new_n_classes == (n_atoms,)
+        ):
+            break
+        n_atom_classes = new_n_classes
 
     return atom_hash
 
@@ -559,10 +556,16 @@ def color_refine_mg(
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     return _color_refine(
-        graph=graph,
-        generator=circular_generator,
+        circular_generator(graph, atom_labels=atom_labels),
+        n_atoms=graph.n_atoms,
         max_iter=max_iter,
-        atom_labels=atom_labels,
+    )
+
+
+def _has_specified_allene(descriptors: Iterable[AtomStereo | None]) -> bool:
+    return any(
+        isinstance(stereo, Allene) and stereo.parity is not None
+        for stereo in descriptors
     )
 
 
@@ -571,11 +574,14 @@ def color_refine_smg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
+    """Refine stereo-aware atom colors up to ``max_iter``, or until stable."""
+    # A split can reach an allene center two rounds later, even after the
+    # current atom colors have reached a plateau or become all distinct.
     return _color_refine(
-        graph=graph,
-        generator=circular_stereo_generator,
+        circular_stereo_generator(graph, atom_labels=atom_labels),
+        n_atoms=graph.n_atoms,
         max_iter=max_iter,
-        atom_labels=atom_labels,
+        stable_rounds=2 if _has_specified_allene(graph.atom_stereo.values()) else 1,
     )
 
 
@@ -585,10 +591,9 @@ def color_refine_crg(
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     return _color_refine(
-        graph=graph,
-        generator=reaction_circular_generator,
+        reaction_circular_generator(graph, atom_labels=atom_labels),
+        n_atoms=graph.n_atoms,
         max_iter=max_iter,
-        atom_labels=atom_labels,
     )
 
 
@@ -597,11 +602,26 @@ def color_refine_scrg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
+    if _has_specified_allene(graph.atom_stereo.values()) or any(
+        _has_specified_allene(changes.values())
+        for changes in graph.atom_stereo_changes.values()
+    ):
+        # The combined reaction colors can be stable while the reactant,
+        # product, or transition state still has colors waiting to propagate.
+        colors = _color_refine(
+            _reaction_component_colors(graph, circular_stereo_generator, atom_labels),
+            n_atoms=graph.n_atoms,
+            max_iter=max_iter,
+            stable_rounds=2,
+        )
+        hashed = _numpy_int_tuple_hash(colors)
+        hashed.setflags(write=False)
+        return hashed
+
     return _color_refine(
-        graph=graph,
-        generator=reaction_circular_stereo_generator,
+        reaction_circular_stereo_generator(graph, atom_labels=atom_labels),
+        n_atoms=graph.n_atoms,
         max_iter=max_iter,
-        atom_labels=atom_labels,
     )
 
 
@@ -730,14 +750,14 @@ def circular_stereo_fingerprint(
     all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
 
     if include_hydrogens:
-        for colors, _r in zip(gen, range(1, radius + 1)):
+        for _, colors in zip(range(1, radius + 1), gen):
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
         non_hydrogens = np.array(
             [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
         )
-        for colors, _r in zip(gen, range(1, radius + 1)):
+        for _, colors in zip(range(1, radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])
 

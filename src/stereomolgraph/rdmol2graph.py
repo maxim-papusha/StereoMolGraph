@@ -23,6 +23,43 @@ from stereomolgraph.stereodescriptors import (
 )
 
 
+def _allene_from_neighbors(
+    center: Chem.Atom, atom_ids: Mapping[int, AtomId], parity: Literal[1, -1] | None
+) -> Allene:
+    """Read the allene axis and ligand pairs in RDKit bond traversal order."""
+    ends = center.GetNeighbors()
+    if (
+        len(ends) != 2
+        or center.GetAtomicNum() != 6
+        or any(end.GetAtomicNum() != 6 for end in ends)
+    ):
+        raise ValueError("An allene needs a central carbon and two terminal carbons")
+
+    def ligand_pair(end: Chem.Atom) -> tuple[AtomId, AtomId | None]:
+        ligands = [
+            atom_ids[n.GetIdx()]
+            for n in end.GetNeighbors()
+            if n.GetIdx() != center.GetIdx()
+        ]
+        if len(ligands) == 1:
+            return ligands[0], None
+        if len(ligands) == 2:
+            return ligands[0], ligands[1]
+        raise ValueError("Each allene terminal atom needs two substituents")
+
+    left, right = ends
+    return Allene(
+        (
+            atom_ids[center.GetIdx()],
+            atom_ids[left.GetIdx()],
+            atom_ids[right.GetIdx()],
+            *ligand_pair(left),
+            *ligand_pair(right),
+        ),
+        parity,
+    )
+
+
 def mol_graph_from_rdmol(
     cls: type[MolGraph], rdmol: Chem.Mol, use_atom_map_number: bool = False
 ) -> MolGraph:
@@ -216,30 +253,10 @@ class RDMol2StereoMolGraph:
                     raise RuntimeError("Tetrahedral stereo must have 3 or 4 neighbors")
 
             elif chiral_tag == Chem.ChiralType.CHI_ALLENE:
-                # Allene ligands are at graph distance two from the center.
-                terminal_ids = [n.GetIdx() for n in atom.GetNeighbors()]
-                if len(terminal_ids) != 2 or any(
-                    rdmol.GetBondBetweenAtoms(atom_idx, end).GetBondType()
-                    != Chem.BondType.DOUBLE
-                    for end in terminal_ids
+                if any(
+                    b.GetBondType() != Chem.BondType.DOUBLE for b in atom.GetBonds()
                 ):
                     raise ValueError("CHI_ALLENE requires a C=C=C unit")
-
-                ligands: list[int | None] = []
-                for end in terminal_ids:
-                    side = [
-                        id_atom_map[n.GetIdx()]
-                        for n in rdmol.GetAtomWithIdx(end).GetNeighbors()
-                        if n.GetIdx() != atom_idx
-                    ]
-                    if len(side) == 1:
-                        side.append(None)  # implicit H at the terminal atom
-                    if len(side) != 2:
-                        raise ValueError(
-                            "Each allene terminal atom needs two substituents"
-                        )
-                    ligands.extend(side)
-
                 permutation = (
                     atom.GetUnsignedProp("_chiralPermutation")
                     if atom.HasProp("_chiralPermutation")
@@ -247,13 +264,8 @@ class RDMol2StereoMolGraph:
                 )
                 if permutation not in (0, 1, 2):
                     raise ValueError("Unsupported RDKit allene permutation")
-                atom_stereo = Allene(
-                    (
-                        id_atom_map[atom_idx],
-                        *(id_atom_map[end] for end in terminal_ids),
-                        *ligands,
-                    ),
-                    {0: None, 1: 1, 2: -1}[permutation],
+                atom_stereo = _allene_from_neighbors(
+                    atom, id_atom_map, {0: None, 1: 1, 2: -1}[permutation]
                 )
 
             elif chiral_tag == Chem.ChiralType.CHI_TETRAHEDRAL or (
@@ -327,12 +339,10 @@ class RDMol2StereoMolGraph:
             # stereochemistry. Its axial allene chirality, when present,
             # is represented on the central atom instead.
             if bond.GetBondType() == Chem.BondType.DOUBLE and any(
-                any(
-                    neighbor_bond.GetIdx() != bond.GetIdx()
-                    and neighbor_bond.GetBondType() == Chem.BondType.DOUBLE
-                    for neighbor_bond in rdmol.GetAtomWithIdx(idx).GetBonds()
-                )
-                for idx in (begin_idx, end_idx)
+                end.GetAtomicNum() == 6
+                and end.GetDegree() == 2
+                and all(b.GetBondType() == Chem.BondType.DOUBLE for b in end.GetBonds())
+                for end in (bond.GetBeginAtom(), bond.GetEndAtom())
             ):
                 continue
 
@@ -438,7 +448,7 @@ class RDMol2StereoMolGraph:
                 bond.GetBondType() == Chem.rdchem.BondType.DOUBLE
                 and rd_bond_stereo == Chem.BondStereo.STEREONONE
             ):
-                # Find rings with bond begin_idx-end_idx, sort by aromatic first then size
+                # Find rings containing the bond, sorting by aromaticity and size.
                 rings = [
                     (
                         all(
