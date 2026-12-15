@@ -663,14 +663,14 @@ def circular_fingerprint(
     all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
 
     if include_hydrogens:
-        for colors, _r in zip(gen, range(radius + 1)):
+        for _, colors in zip(range(radius + 1), gen):
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
         non_hydrogens = np.array(
             [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
         )
-        for colors, _r in zip(gen, range(radius + 1)):
+        for _, colors in zip(range(radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])
 
@@ -718,14 +718,14 @@ def circular_stereo_fingerprint(
     all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
 
     if include_hydrogens:
-        for colors, _r in zip(gen, range(1, radius + 1)):
+        for _, colors in zip(range(1, radius + 1), gen):
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
         non_hydrogens = np.array(
             [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
         )
-        for colors, _r in zip(gen, range(1, radius + 1)):
+        for _, colors in zip(range(1, radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])
 
