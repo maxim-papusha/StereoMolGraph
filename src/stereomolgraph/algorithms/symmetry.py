@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import TypeVar
 
 from stereomolgraph import AtomId, Bond, StereoMolGraph
-from stereomolgraph.algorithms._automorphism import automorphism_generators
+from stereomolgraph.algorithms._automorphism import automorphism_generators, group_order
 from stereomolgraph.algorithms.circular import color_refine_smg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.stereodescriptors import (
@@ -96,7 +95,7 @@ def bond_automorphism_classes(
     and therefore can have a internal rotation.
     """
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        mappings = automorphism_generators(smg)
 
     classes = get_automorphism_classes(
         {bond for bond in smg.bonds},
@@ -108,19 +107,10 @@ def bond_automorphism_classes(
 
 
 def symmetry_number(graph: StereoMolGraph, atom_labels=None) -> int:
-    """
-    Calculated from the number of graph isomorphisms which conserve the
-    stereo information.
-    symmetry_number = internal_symmetry_number * rotational_symmetry_number
-    """
-    if atom_labels is None:
-        atom_labels = color_refine_smg(graph, atom_labels=atom_labels)
-
-    mappings = vf2pp_all_isomorphisms(
-        graph, graph, stereo=True, atom_labels=(atom_labels, atom_labels)
-    )
-    # most efficient way to get the len of a generator
-    return deque(enumerate(mappings, 1), maxlen=1)[0][0]
+    """Compute internal times rotational symmetry from the automorphism group."""
+    if atom_labels is None and graph.atoms:
+        atom_labels = color_refine_smg(graph)
+    return group_order(automorphism_generators(graph, atom_labels=atom_labels))
 
 
 def bond_symmetry_number(

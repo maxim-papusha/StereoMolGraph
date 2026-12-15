@@ -3,7 +3,9 @@
 
 ## [unreleased]
 
-- Speed up `atom_automorphism_classes()` by pruning equivalent VF2++ branches.
+- Prune equivalent VF2++ branches for atom and bond orbits and `symmetry_number()`.
+- Add `canon_atom_num()` for canonical numbering of molecules and reactions
+  with optional automorphism pruning.
 - Add `generate_stereoisomers` and `generate_fleeting_stereoisomers` to `stereomolgraph.algorithms.isomers`. In both functions, `enantiomers=True` yields both compatible mirror forms and `False` yields one representative per pair, including pairs related by exchanging equivalent fixed sites.
 - Deprecate the two `stereomolgraph.experimental` generators. When migrating, invert any explicit `enantiomers` value. Omitting the flag in either API yields both compatible mirror forms for molecules and one representative per pair for fleeting stereoisomers.
 - Add `includes()` for matching undefined stereo.

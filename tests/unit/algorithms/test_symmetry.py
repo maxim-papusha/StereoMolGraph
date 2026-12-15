@@ -13,6 +13,7 @@ from stereomolgraph.algorithms._automorphism import (
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.algorithms.symmetry import (
     atom_automorphism_classes,
+    bond_automorphism_classes,
     symmetry_number,
 )
 from stereomolgraph.stereodescriptors import Tetrahedral, TrigonalBipyramidal
@@ -24,6 +25,10 @@ def _check_generators(graph):
     exhaustive = list(vf2pp_all_isomorphisms(graph, graph, stereo=True))
     expected = atom_automorphism_classes(graph, mappings=iter(exhaustive))
     assert atom_automorphism_classes(graph) == expected
+    assert bond_automorphism_classes(graph) == bond_automorphism_classes(
+        graph, exhaustive
+    )
+    assert symmetry_number(graph) == len(exhaustive)
 
     generators = list(automorphism_generators(graph))
     generated = {atoms}
@@ -53,13 +58,7 @@ def test_generators_respect_symmetry_number_labels():
     assert all(perm[1] == 1 for perm in generators)
     assert stabilizer_orbit([2], generators, []) == {2, 3, 4}
 
-    # VF2++ inserts pairs in matching order. Strong generators give the
-    # group order as the product of orbit sizes along this stabilizer chain.
-    order = tuple(generators[0])
-    size = 1
-    for i, atom in enumerate(order):
-        size *= len(stabilizer_orbit([atom], generators, order[:i]))
-    assert size == symmetry_number(graph, atom_labels=labels) == 6
+    assert symmetry_number(graph, atom_labels=labels) == 6
 
 
 def test_disconnected_cycles_with_sparse_ids():
@@ -128,7 +127,10 @@ def test_pruning_reduces_the_number_of_completed_matches(monkeypatch):
     orbits = atom_automorphism_classes(graph)
     assert orbits[0] == {0, 2, 3, 4}
     assert orbits[5] == set(range(5, 17))
-    assert 0 < completed < symmetry_number(graph) == 972
+    assert 0 < completed < 972
+    completed = 0
+    assert symmetry_number(graph) == 972
+    assert 0 < completed < 972
 
 
 def test_supplied_mappings_override_automatic_search():
@@ -144,3 +146,4 @@ def test_supplied_mappings_override_automatic_search():
 
 def test_empty_graph_has_no_orbits():
     assert atom_automorphism_classes(StereoMolGraph()) == {}
+    assert symmetry_number(StereoMolGraph()) == 1

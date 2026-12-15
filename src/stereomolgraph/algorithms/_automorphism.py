@@ -23,7 +23,7 @@ from stereomolgraph.algorithms.isomorphism import (
 def stabilizer_orbit(
     seeds: Iterable[AtomId],
     generators: Iterable[Mapping[AtomId, AtomId]],
-    fixed: Collection[AtomId],
+    fixed: Collection[AtomId] = (),
 ) -> set[AtomId]:
     """Close the seeds under known permutations fixing each specified atom.
 
@@ -31,7 +31,7 @@ def stabilizer_orbit(
     Its orbits suffice for pruning equivalent siblings in a search tree.
     """
     stabilizing = [
-        perm for perm in generators if all(perm[atom] == atom for atom in fixed)
+        perm for perm in generators if not fixed or all(perm[a] == a for a in fixed)
     ]
     orbit = set(seeds)
     pending = list(orbit)
@@ -43,6 +43,23 @@ def stabilizer_orbit(
                 orbit.add(image)
                 pending.append(image)
     return orbit
+
+
+def group_order(generators: Iterable[dict[AtomId, AtomId]]) -> int:
+    """Multiply stabilizer orbit sizes along the VF2++ matching order.
+
+    The search yields strong generators, so after fixing each successive
+    atom the remaining generators generate its full pointwise stabilizer.
+    """
+    group = list(generators)
+    if not group:
+        return 1
+    size = 1
+    for atom in group[0]:  # Mapping insertion order is the search order.
+        if any(perm[atom] != atom for perm in group):
+            size *= len(stabilizer_orbit([atom], group))
+            group = [perm for perm in group if perm[atom] == atom]
+    return size
 
 
 def automorphism_generators(
@@ -72,10 +89,6 @@ def automorphism_generators(
         atom: AtomId, state: _State, params: _Parameters
     ) -> Iterator[AtomId]:
         remaining = _find_candidates(atom, state, params)
-        if len(remaining) <= 1:
-            yield from remaining
-            return
-
         while remaining:
             if atom in remaining:
                 target = atom
