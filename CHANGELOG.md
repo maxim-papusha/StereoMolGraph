@@ -3,7 +3,6 @@
 
 ## [unreleased]
 
-- Fix the final radius selected by circular fingerprints when all atom centers are included.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 - Added optional per-radius atom-set deduplication to 1-WL and stereo circular fingerprints.
