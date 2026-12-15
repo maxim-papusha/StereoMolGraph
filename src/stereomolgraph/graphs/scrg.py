@@ -405,22 +405,16 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
 
     @override
     def enantiomer(self) -> Self:
-        """
-        Creates the enantiomer of the StereoCondensedReactionGraph by inversion
-        of all chiral stereochemistries. The result can be identical to the
-        molecule itself if the molecule is not chiral.
-
-        :return: Enantiomer
-        """
+        """Return a mirror image, including changes in atom and bond stereo."""
         enantiomer = super().enantiomer()
-        for atom in self.atoms:
-            stereo_change = self.get_atom_stereo_change(atom=atom)
-            if stereo_change is not None:
-                stereo_change_inverted = {
-                    change.value: stereo.invert() if stereo else None
-                    for change, stereo in stereo_change.items()
-                }
-                enantiomer.set_atom_stereo_change(**stereo_change_inverted)
+        for atom_changes in enantiomer._atom_stereo_change.values():
+            for change, atom_stereo in atom_changes.items():
+                if atom_stereo is not None:
+                    atom_changes[change] = atom_stereo.invert()
+        for bond_changes in enantiomer._bond_stereo_change.values():
+            for change, bond_stereo in bond_changes.items():
+                if bond_stereo is not None:
+                    bond_changes[change] = bond_stereo.invert()
         return enantiomer
 
     @override

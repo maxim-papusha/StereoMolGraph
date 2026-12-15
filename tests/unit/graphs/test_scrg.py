@@ -14,6 +14,7 @@ from stereomolgraph.graphs.scrg import ChangeDict
 from stereomolgraph.ipython import View2D
 from stereomolgraph.periodic_table import PERIODIC_TABLE as PTOE
 from stereomolgraph.stereodescriptors import (
+    AtropBond,
     PlanarBond,
     SquarePlanar,
     Tetrahedral,
@@ -290,6 +291,32 @@ class TestStereoCondensedReactionGraph(TestStereoMolGraph, TestCondensedReaction
         assert hash(chiral_reaction_scrg1.copy(frozen=True)) == hash(
             chiral_reaction_scrg2.copy(frozen=True)
         )
+
+    def test_enantiomer_inverts_bond_stereo_changes(self):
+        scrg = self._TestClass()
+        for atom, element in enumerate(("H", "Cl", "C", "C", "F", "I")):
+            scrg.add_atom(atom, element)
+        for a, b in ((0, 2), (1, 2), (2, 3), (3, 4), (3, 5)):
+            scrg.add_bond(a, b)
+
+        atoms = (0, 1, 2, 3, 4, 5)
+        broken = AtropBond(atoms, 1)
+        fleeting = AtropBond(atoms, -1)
+        formed = PlanarBond(atoms, 0)
+        scrg.set_bond_stereo_change(broken=broken, fleeting=fleeting, formed=formed)
+
+        mirror = scrg.enantiomer()
+
+        assert mirror.get_bond_stereo_change(broken.bond) == {
+            Change.BROKEN: AtropBond(atoms, -1),
+            Change.FLEETING: AtropBond(atoms, 1),
+            Change.FORMED: formed,
+        }
+        assert scrg.get_bond_stereo_change(broken.bond) == {
+            Change.BROKEN: broken,
+            Change.FLEETING: fleeting,
+            Change.FORMED: formed,
+        }
 
     def test_ts_uses_single_defined_stereo_change(self):
         scrg = self._TestClass()

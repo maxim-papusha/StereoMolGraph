@@ -285,17 +285,13 @@ class StereoMolGraph(MolGraph):
         return new_graph
 
     def enantiomer(self) -> Self:
-        """
-        Creates the enantiomer of the StereoMolGraph by inversion of all atom
-        stereocenters. The result can be identical to the molecule itself if
-        no enantiomer exists.
-
-        :return: Enantiomer
-        """
+        """Return a copy with the atom and bond stereochemistry mirrored."""
         enantiomer = self.copy()
         for atom in self.atoms:
             if stereo := self.get_atom_stereo(atom):
                 enantiomer.set_atom_stereo(stereo.invert())
+        for bond_stereo in self.bond_stereo.values():
+            enantiomer.set_bond_stereo(bond_stereo.invert())
         return enantiomer
 
 
