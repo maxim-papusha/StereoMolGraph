@@ -1,15 +1,17 @@
-"""Axial orientation and its first visible circular-stereo shell."""
+import json
 
 import numpy as np
 import pytest
 from rdkit import Chem
 
-from stereomolgraph import StereoMolGraph
+from stereomolgraph import StereoCondensedReactionGraph, StereoMolGraph
 from stereomolgraph.algorithms.circular import (
     circular_stereo_fingerprint,
     circular_stereo_generator,
     color_refine_smg,
 )
+from stereomolgraph.experimental import JSONHandler
+from stereomolgraph.graphs.crg import Change
 from stereomolgraph.stereodescriptors import Allene
 
 
@@ -34,25 +36,47 @@ def test_allene_descriptor_permutations():
     assert stereo.canonical_form() == swap_one_end.canonical_form()
 
 
-@pytest.mark.parametrize("permutation,parity", [(1, 1), (2, -1), (None, None)])
-def test_rdkit_allene_roundtrip(permutation, parity):
+@pytest.mark.parametrize(
+    "permutation,parity", [(1, 1), (2, -1), (0, None), (None, None)]
+)
+@pytest.mark.parametrize("generate_bond_orders", [True, False])
+def test_rdkit_allene_roundtrip(permutation, parity, generate_bond_orders):
     mol, center = _tagged_allene("FC=C=C(Br)I", permutation)
     graph = StereoMolGraph.from_rdmol(mol, lone_pair_stereo=False)
     descriptor = graph.get_atom_stereo(center)
     assert isinstance(descriptor, Allene)
     assert descriptor.parity == parity
     assert descriptor.atoms.count(None) == 1
+    assert not graph.bond_stereo
 
-    output = graph.to_rdmol()
+    output = graph.to_rdmol(generate_bond_orders=generate_bond_orders)
     Chem.SanitizeMol(output)
     atom = output.GetAtomWithIdx(center)
     assert atom.GetChiralTag() == Chem.ChiralType.CHI_ALLENE
     assert atom.GetUnsignedProp("_chiralPermutation") == (permutation or 0)
     assert all(b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds())
-    assert Chem.MolToSmiles(output) == Chem.MolToSmiles(mol)
+    assert sum(end.GetTotalNumHs() for end in atom.GetNeighbors()) == 1
+    if generate_bond_orders:
+        assert Chem.MolToSmiles(output) == Chem.MolToSmiles(mol)
     restored = StereoMolGraph.from_rdmol(output).get_atom_stereo(center)
     assert isinstance(restored, Allene)
     assert (restored.atoms, restored.parity) == (descriptor.atoms, parity)
+
+
+def test_allene_json_roundtrip():
+    mol, _ = _tagged_allene("FC=C=C(Br)I", 1)
+    graph = StereoMolGraph.from_rdmol(mol)
+    relabeled = graph.relabel_atoms(dict(enumerate((42, 0, 11, 7, -4, 99))))
+    assert relabeled == graph
+
+    data = JSONHandler.json_serialize(relabeled)
+    atoms = [11, 0, 7, 42, None, -4, 99]
+    assert json.loads(data)["StereoMolGraph"]["Atom Stereo"] == {
+        "11": {"Allene": [atoms, 1]}
+    }
+    restored = JSONHandler.json_deserialize(data)
+    assert restored == graph
+    assert restored.get_atom_stereo(11).atoms == tuple(atoms)
 
 
 @pytest.mark.parametrize(
@@ -85,3 +109,14 @@ def test_allene_aggregation_radius(smiles, first_chiral_radius):
         color_refine_smg(graph, max_iter=1), color_refine_smg(no_stereo, max_iter=1)
     )
     assert hash(graph.freeze()) != hash(mirror.freeze())
+
+
+def test_allene_stereo_change():
+    mol, center = _tagged_allene("FCCCC(CCCCl)=C=C(Br)I", 1)
+    reaction = StereoCondensedReactionGraph(StereoMolGraph.from_rdmol(mol))
+    stereo = reaction.get_atom_stereo(center)
+    reaction.delete_atom_stereo(center)
+    reaction.set_atom_stereo_change(formed=stereo)
+    # Ring opening makes the combined colors unique before product parity appears.
+    reaction.add_bond(1, 3, reaction=Change.BROKEN)
+    assert hash(reaction.freeze()) != hash(reaction.enantiomer().freeze())

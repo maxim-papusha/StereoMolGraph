@@ -148,10 +148,10 @@ class _StereoMixin(Generic[A, P]):
 
     def canonical_form(self) -> tuple:
         # Placeholders sort before any atom ID, including negative IDs.
-        def atom_key(atom: OInt) -> tuple[bool, int]:
-            return (atom is not None, atom if atom is not None else 0)
+        def atom_key(atom: OInt) -> tuple[bool, OInt]:
+            return atom is not None, atom
 
-        def order(atoms):
+        def order(atoms: A) -> tuple:
             return tuple(map(atom_key, atoms))
 
         if self.parity == 1 or self.parity == 0:
@@ -303,15 +303,11 @@ class Allene(
         None | Literal[1, -1],
     ],
 ):
-    """Axial stereochemistry of an allene, stored on its central atom.
+    """Axial C=C=C stereochemistry, detectable at radius two or later.
 
-    Atom order: (center, end1, end2, end1_a, end1_b, end2_a, end2_b).
-    Each end is bonded to the center; its two substituents are two bonds
-    away from the central atom. None may stand for implicit hydrogen.
-
-    Exchanging both substituent pairs or reversing the allene axis
-    preserves the configuration. Exchanging only one substituent pair
-    inverts it. Parities are relative, not CIP R/S descriptors.
+    Order atoms as ``(center, left, right, L1, L2, R1, R2)`` with ``None`` for
+    implicit H. Swapping the ligands at one end inverts the parity.
+    RDKit SMILES may omit the ``CHI_ALLENE`` tag.
     """
 
     inversion = (0, 1, 2, 4, 3, 5, 6)
@@ -324,8 +320,8 @@ class Allene(
 
     def get_isomers(self) -> set[Self]:
         return {
-            self.__class__(self.atoms, 1),
-            self.__class__(self.atoms, -1),
+            self.__class__(atoms=self.atoms, parity=1),
+            self.__class__(atoms=self.atoms, parity=-1),
         }
 
     @property

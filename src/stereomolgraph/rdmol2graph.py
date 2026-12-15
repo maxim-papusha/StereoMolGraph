@@ -26,38 +26,23 @@ from stereomolgraph.stereodescriptors import (
 def _allene_from_neighbors(
     center: Chem.Atom, atom_ids: Mapping[int, AtomId], parity: Literal[1, -1] | None
 ) -> Allene:
-    """Read the allene axis and ligand pairs in RDKit bond traversal order."""
-    ends = center.GetNeighbors()
-    if (
-        len(ends) != 2
-        or center.GetAtomicNum() != 6
-        or any(end.GetAtomicNum() != 6 for end in ends)
-    ):
+    """Read the allene substituents in RDKit bond order."""
+    axis = (center, *center.GetNeighbors())
+    if len(axis) != 3 or any(atom.GetAtomicNum() != 6 for atom in axis):
         raise ValueError("An allene needs a central carbon and two terminal carbons")
 
-    def ligand_pair(end: Chem.Atom) -> tuple[AtomId, AtomId | None]:
-        ligands = [
+    atoms: list[AtomId | None] = [atom_ids[atom.GetIdx()] for atom in axis]
+    for end in axis[1:]:
+        if end.GetDegree() not in (2, 3):
+            raise ValueError("Each allene terminal atom needs two substituents")
+        atoms.extend(
             atom_ids[n.GetIdx()]
             for n in end.GetNeighbors()
             if n.GetIdx() != center.GetIdx()
-        ]
-        if len(ligands) == 1:
-            return ligands[0], None
-        if len(ligands) == 2:
-            return ligands[0], ligands[1]
-        raise ValueError("Each allene terminal atom needs two substituents")
-
-    left, right = ends
-    return Allene(
-        (
-            atom_ids[center.GetIdx()],
-            atom_ids[left.GetIdx()],
-            atom_ids[right.GetIdx()],
-            *ligand_pair(left),
-            *ligand_pair(right),
-        ),
-        parity,
-    )
+        )
+        if end.GetDegree() == 2:
+            atoms.append(None)  # implicit H
+    return Allene(tuple(atoms), parity)
 
 
 def mol_graph_from_rdmol(
@@ -313,8 +298,6 @@ class RDMol2StereoMolGraph:
             else:
                 continue
 
-            # An allene's None placeholder denotes an implicit terminal H,
-            # not a stereogenic lone pair.
             if (
                 not self.lone_pair_stereo
                 and None in atom_stereo.atoms
@@ -335,9 +318,7 @@ class RDMol2StereoMolGraph:
             begin_idx: int = bond.GetBeginAtomIdx()
             end_idx: int = bond.GetEndAtomIdx()
 
-            # Individual C=C bonds in a cumulene do not have local E/Z
-            # stereochemistry. Its axial allene chirality, when present,
-            # is represented on the central atom instead.
+            # The two double bonds of a cumulene have no individual E/Z stereo.
             if bond.GetBondType() == Chem.BondType.DOUBLE and any(
                 end.GetAtomicNum() == 6
                 and end.GetDegree() == 2

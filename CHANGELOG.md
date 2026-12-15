@@ -3,8 +3,7 @@
 
 ## [unreleased]
 
-- Added allene support to circular stereo hashing, RDKit conversion, and JSON.
-  Radius fixes may change existing stereo hashes and fingerprints.
+- Added allene support. Stereo hashes and fingerprints may change.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 - Fix a circular stereo hash collision that could make graph equality raise for

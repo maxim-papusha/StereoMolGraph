@@ -61,15 +61,13 @@ def set_bond_orders(
     allow_charged_fragments=False,
     charge=0,
 ) -> Chem.rdchem.RWMol:
-    allenes = (
-        [st for st in graph.atom_stereo.values() if isinstance(st, Allene)]
-        if isinstance(graph, StereoMolGraph)
-        else []
-    )
+    allenes = []
+    if isinstance(graph, StereoMolGraph):
+        allenes = [s for s in graph.atom_stereo.values() if isinstance(s, Allene)]
+
     valence_graph = graph
     if allenes:
-        # The connectivity solver starts every bond as single. Reserve the
-        # known pi bonds and any implicit terminal H as occupied valences.
+        # Reserve the pi bonds and any implicit H in the single-bond input.
         valence_graph = MolGraph(graph)
         hydrogen = max(graph.atoms) + 1
         for stereo in allenes:
@@ -171,7 +169,12 @@ def stereo_mol_graph_to_rdmol(
         -1: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL_CCW,
         None: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL,
     }
-    mol, idx_map_num_dict = mol_graph_to_rdmol(graph)
+    mol, idx_map_num_dict = mol_graph_to_rdmol(
+        graph,
+        generate_bond_orders=generate_bond_orders,
+        allow_charged_fragments=allow_charged_fragments,
+        charge=charge,
+    )
 
     map_num_idx_dict: dict[AtomId, RDKitAtomId] = {
         v: k for k, v in idx_map_num_dict.items()
@@ -244,12 +247,15 @@ def stereo_mol_graph_to_rdmol(
             if a_stereo.parity is None:
                 permutation = 0
 
-            for end in rd_atom.GetNeighbors():
-                mol.GetBondBetweenAtoms(atom_idx, end.GetIdx()).SetBondType(
-                    Chem.BondType.DOUBLE
-                )
+            for bond in rd_atom.GetBonds():
+                bond.SetBondType(Chem.BondType.DOUBLE)
+                end = bond.GetOtherAtom(rd_atom)
                 if end.GetDegree() == 2:
-                    end.SetNoImplicit(False)
+                    if generate_bond_orders:
+                        end.SetNoImplicit(False)
+                    else:
+                        # Unspecified ligand bonds cannot imply the H count.
+                        end.SetNumExplicitHs(1)
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
             rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
 
@@ -436,8 +442,6 @@ def stereo_mol_graph_to_rdmol(
             graph=graph,
             mol=mol,
             idx_map_num_dict=idx_map_num_dict,
-            allow_charged_fragments=allow_charged_fragments,
-            charge=charge,
         )
 
     return mol, idx_map_num_dict
