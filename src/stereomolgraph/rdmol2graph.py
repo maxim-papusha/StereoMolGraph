@@ -429,7 +429,7 @@ class RDMol2StereoMolGraph:
                 bond.GetBondType() == Chem.rdchem.BondType.DOUBLE
                 and rd_bond_stereo == Chem.BondStereo.STEREONONE
             ):
-                # Find rings containing the bond, sorting by aromaticity and size.
+                # Find rings with bond begin_idx-end_idx, sort by aromatic first then size
                 rings = [
                     (
                         all(
