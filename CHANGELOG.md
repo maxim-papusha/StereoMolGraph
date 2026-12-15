@@ -3,12 +3,8 @@
 
 ## [unreleased]
 
-- Added allene atom stereochemistry to circular stereo hashing, RDKit molecule
-  conversion, and experimental JSON serialization.
-- Corrected the previous-shell colors used for bond stereo and the final radius
-  returned by stereo fingerprints with hydrogens included and accumulation
-  disabled. Previously cached results for these cases may change. Color
-  refinement now treats `max_iter=0` as the initial coloring.
+- Added allene support to circular stereo hashing, RDKit conversion, and JSON.
+  Radius fixes may change existing stereo hashes and fingerprints.
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 - Fix a circular stereo hash collision that could make graph equality raise for
