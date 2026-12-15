@@ -1,37 +1,43 @@
 Stereodescriptors
-==================
+=================
 
-Stereodescriptors are standardized notations that precisely define the 3D spatial arrangement of atoms around a molecular center. These descriptors combine three key aspects of molecular geometry:
+Stereodescriptors describe the local arrangement of atoms around a
+stereogenic atom or bond. Treat ``atoms`` and ``parity`` as read-only. Both
+participate in equality and hashing.
 
-- **Hybridization state**
-- **Stereochemical configuration**
-- **Relative positioning** of substituents
+Parity and matching
+-------------------
 
-They serve as fundamental building blocks for representing molecular stereochemical perception in algorithms.
+Parity is ``1`` or ``-1`` for a signed orientation, ``0`` for a defined
+achiral configuration, or ``None`` for an undefined configuration.
+The module provides ``ChiralParity``, ``AchiralParity``, and ``Parity``
+type aliases.
 
+Use ``stereo.includes(candidate)`` to match a configuration of the same
+type. Defined descriptors use equality. Undefined descriptors can also
+match compatible configurations that preserve ligand attachments.
 
-**Order Sensitivity**  
-Stereodescriptor assignments depend critically on the input order of ligand atoms.
+.. doctest::
 
-**Permutation Invariance**  
-Within their defined symmetry group, stereodescriptors are invariant to permitted atom permutations.
+   >>> from stereomolgraph.stereodescriptors import PlanarBond
+   >>> unknown = PlanarBond((0, 1, 2, 3, 4, 5))
+   >>> assigned = PlanarBond((1, 0, 2, 3, 4, 5), 0)
+   >>> unknown.includes(assigned), unknown == assigned
+   (True, False)
 
+Isomers and mirrors
+-------------------
 
-**Chiral Centers**  
-Tetrahedral atoms and other chiral elements use ``1``/``-1`` parity to distinguish enantiomers.   
+``get_isomers()`` returns distinct configurations, including mirror partners
+and rigid-bond rotations. Pass ``enantiomers=True`` to keep one representative
+per mirror pair. Undefined inputs use parity ``1`` for chiral descriptors
+and parity ``0`` for achiral descriptors.
 
-**Achiral Centers**  
-Use parity ``0``   
+``invert()`` mirrors a signed descriptor by reordering its atoms at fixed
+parity. With parity ``0`` or ``None``, it returns the input descriptor.
 
-**Special Case: ``None``**  
-The ``None`` parity is used for:  
-1. Represents unknown or unspecified stereochemistry  
-2. Allows non-enantiomeric rearrangements (e.g., square planar ligand exchange)  
-3. Functions as a stereochemical wildcard in substructure searching    
-        
-
-When using stereodescriptors, remember they encode *local* configuration. Global molecular chirality emerges from combinations of local descriptors and molecular topology.
-
+API reference
+-------------
 
 .. autoclass:: stereomolgraph.stereodescriptors.Stereo
     :no-index-entry:
@@ -57,39 +63,55 @@ When using stereodescriptors, remember they encode *local* configuration. Global
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.SquarePlanar
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.TrigonalBipyramidal
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.Octahedral
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.PlanarBond
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
 
 .. autoclass:: stereomolgraph.stereodescriptors.AtropBond
     :no-index-entry:
     :members:
     :member-order: alphabetical
     :inherited-members:
-    :show-inheritance: 
+    :show-inheritance:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond12
+    :members:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond13
+    :members:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond23
+    :members:
+
+
+.. autoclass:: stereomolgraph.stereodescriptors.RigidBond33
+    :members:
