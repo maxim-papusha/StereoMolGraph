@@ -61,17 +61,19 @@ def set_bond_orders(
     allow_charged_fragments=False,
     charge=0,
 ) -> Chem.rdchem.RWMol:
-    allenes = []
+    axes = []
     if isinstance(graph, StereoMolGraph):
-        allenes = [s for s in graph.atom_stereo.values() if isinstance(s, Allene)]
+        axes = [
+            s.atoms[:3] for s in graph.atom_stereo.values() if isinstance(s, Allene)
+        ]
 
     valence_graph = graph
-    if allenes:
+    if axes:
         # Reserve the pi bonds and any implicit H in the single-bond input.
         valence_graph = MolGraph(graph)
         hydrogen = max(graph.atoms) + 1
-        for stereo in allenes:
-            for carbon in stereo.atoms[:3]:
+        for axis in axes:
+            for carbon in axis:
                 for _ in range(4 - len(valence_graph.neighbors[carbon])):
                     valence_graph.add_atom(hydrogen, "H")
                     valence_graph.add_bond(carbon, hydrogen)
@@ -82,8 +84,7 @@ def set_bond_orders(
         allow_charged_fragments=allow_charged_fragments,
         charge=charge,
     )
-    for stereo in allenes:
-        center, end1, end2 = stereo.atoms[:3]
+    for center, end1, end2 in axes:
         for end in (end1, end2):
             bo.bond_order[frozenset((center, end))] = 2
 
@@ -236,16 +237,12 @@ def stereo_mol_graph_to_rdmol(
 
         elif isinstance(a_stereo, Allene):
             basis = _allene_from_neighbors(rd_atom, idx_map_num_dict, 1)
-            # Check the ligand pairs even when the descriptor has no parity.
-            oriented = Allene(a_stereo.atoms, a_stereo.parity or 1)
-            if oriented == basis:
-                permutation = 1
-            elif oriented == basis.invert():
+            if a_stereo.includes(basis):
+                permutation = 0 if a_stereo.parity is None else 1
+            elif a_stereo == basis.invert():
                 permutation = 2
             else:
                 raise ValueError("Allene stereo atoms do not match connectivity")
-            if a_stereo.parity is None:
-                permutation = 0
 
             for bond in rd_atom.GetBonds():
                 bond.SetBondType(Chem.BondType.DOUBLE)

@@ -209,6 +209,7 @@ class RDMol2StereoMolGraph:
                 id_atom_map[bond.GetEndAtomIdx()],
             )
 
+        cumulene_centers = set()
         for atom in rdmol.GetAtoms():
             atom_idx: int = atom.GetIdx()
 
@@ -219,6 +220,15 @@ class RDMol2StereoMolGraph:
 
             chiral_tag = atom.GetChiralTag()
             hybridization = atom.GetHybridization()
+
+            if (
+                len(neighbors) == 2
+                and atom.GetAtomicNum() == 6
+                and all(
+                    b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds()
+                )
+            ):
+                cumulene_centers.add(atom_idx)
 
             atom_stereo: None | AtomStereo = None
 
@@ -238,9 +248,7 @@ class RDMol2StereoMolGraph:
                     raise RuntimeError("Tetrahedral stereo must have 3 or 4 neighbors")
 
             elif chiral_tag == Chem.ChiralType.CHI_ALLENE:
-                if any(
-                    b.GetBondType() != Chem.BondType.DOUBLE for b in atom.GetBonds()
-                ):
+                if atom_idx not in cumulene_centers:
                     raise ValueError("CHI_ALLENE requires a C=C=C unit")
                 permutation = (
                     atom.GetUnsignedProp("_chiralPermutation")
@@ -249,9 +257,10 @@ class RDMol2StereoMolGraph:
                 )
                 if permutation not in (0, 1, 2):
                     raise ValueError("Unsupported RDKit allene permutation")
-                atom_stereo = _allene_from_neighbors(
-                    atom, id_atom_map, {0: None, 1: 1, 2: -1}[permutation]
-                )
+                # A missing allene ligand is a hydrogen, never a lone pair.
+                parity = (None, 1, -1)[permutation]
+                graph.set_atom_stereo(_allene_from_neighbors(atom, id_atom_map, parity))
+                continue
 
             elif chiral_tag == Chem.ChiralType.CHI_TETRAHEDRAL or (
                 hybridization == Chem.HybridizationType.SP3 and len(neighbors) == 4
@@ -298,11 +307,7 @@ class RDMol2StereoMolGraph:
             else:
                 continue
 
-            if (
-                not self.lone_pair_stereo
-                and None in atom_stereo.atoms
-                and not isinstance(atom_stereo, Allene)
-            ):
+            if not self.lone_pair_stereo and None in atom_stereo.atoms:
                 continue
             graph.set_atom_stereo(atom_stereo)
 
@@ -319,12 +324,7 @@ class RDMol2StereoMolGraph:
             end_idx: int = bond.GetEndAtomIdx()
 
             # The two double bonds of a cumulene have no individual E/Z stereo.
-            if bond.GetBondType() == Chem.BondType.DOUBLE and any(
-                end.GetAtomicNum() == 6
-                and end.GetDegree() == 2
-                and all(b.GetBondType() == Chem.BondType.DOUBLE for b in end.GetBonds())
-                for end in (bond.GetBeginAtom(), bond.GetEndAtom())
-            ):
+            if begin_idx in cumulene_centers or end_idx in cumulene_centers:
                 continue
 
             neighbors_begin: list[int] = [

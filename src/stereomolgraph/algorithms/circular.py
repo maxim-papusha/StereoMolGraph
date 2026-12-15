@@ -314,11 +314,11 @@ def circular_stereo_generator(
             # by reference
 
     if allene_atoms:
-        axis_atoms = np.array(allene_atoms, dtype=np.int16)
-        allene_ids = axis_atoms[:, 0]
-        allene_permutations = axis_atoms[..., Allene.PERMUTATION_GROUP]
-        allene_perm_hashes = np.empty(allene_permutations.shape[:2], dtype=np.int64)
-        allene_hash_pairs = np.empty((len(allene_ids), 2), dtype=np.int64)
+        axes = np.array(allene_atoms, dtype=np.int16)
+        allene_ids = axes[:, 0]
+        allene_permutations = axes[:, Allene.PERMUTATION_GROUP]
+        perm_hashes = np.empty(allene_permutations.shape[:2], dtype=np.int64)
+        allene_pairs = np.empty((len(axes), 2), dtype=np.int64)
 
     # no_stereo atoms: one direct multiset-hash descriptor each
     i_no_stereo = []
@@ -394,7 +394,7 @@ def circular_stereo_generator(
         i_hash = np.empty((len(pntr_groups), key), dtype=np.int64)
         i_atoms_with_n_stereo.append((atoms, i_hash, pntr_groups))
 
-    for count in itertools.count(1, 1):
+    for radius in itertools.count(1):
         # atom stereo
         for perm_atoms, a_perm_nbrs, a_perm, a in zip(
             as_perm_atoms, i_a_perm_nbrs, i_a_perm, i_a
@@ -419,11 +419,9 @@ def circular_stereo_generator(
             numpy_int_multiset_hash(b_perm, out=b)
 
         # At radius r the allene ligands contribute their radius-(r-2) colors.
-        if allene_atoms and count >= 2:
-            _numpy_int_tuple_hash(
-                prev_atom_hash[allene_permutations], out=allene_perm_hashes
-            )
-            numpy_int_multiset_hash(allene_perm_hashes, out=allene_hash_pairs[:, 1])
+        if allene_atoms and radius >= 2:
+            _numpy_int_tuple_hash(prev_atom_hash[allene_permutations], out=perm_hashes)
+            numpy_int_multiset_hash(perm_hashes, out=allene_pairs[:, 1])
 
         prev_atom_hash[:] = atom_hash[:]
         for atoms, i_stereo, ptr_lsts in i_atoms_with_n_stereo:
@@ -432,9 +430,9 @@ def circular_stereo_generator(
             )
             atom_hash[atoms] = numpy_int_multiset_hash(i_stereo)
 
-        if allene_atoms and count >= 2:
-            allene_hash_pairs[:, 0] = atom_hash[allene_ids]
-            atom_hash[allene_ids] = _numpy_int_tuple_hash(allene_hash_pairs)
+        if allene_atoms and radius >= 2:
+            allene_pairs[:, 0] = atom_hash[allene_ids]
+            atom_hash[allene_ids] = _numpy_int_tuple_hash(allene_pairs)
 
         atom_hash_view = atom_hash[:-1].view()
         atom_hash_view.setflags(write=False)
@@ -444,10 +442,11 @@ def circular_stereo_generator(
 
 def _reaction_component_colors(
     graph: CondensedReactionGraph,
-    generator: Callable = circular_stereo_generator,
-    atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    generator: Callable,
+    atom_labels: np.ndarray | None,
     max_iter: int | None = None,
 ) -> Iterator[np.ndarray]:
+    """Keep reactant, product and transition-state colors in separate columns."""
     if hasattr(graph, "atom_stereo_changes") and hasattr(graph, "bond_stereo_changes"):
         ts = cast("StereoCondensedReactionGraph", graph).ts(
             infer_non_fleeting_stereo=False
@@ -455,27 +454,17 @@ def _reaction_component_colors(
     else:
         ts = graph.ts()
 
-    n_atoms = graph.n_atoms
-    reactant = graph.reactant()
-    product = graph.product()
-    assert n_atoms == reactant.n_atoms
-    assert n_atoms == product.n_atoms
-    assert n_atoms == ts.n_atoms
     color_iters = [
-        generator(reactant, atom_labels=atom_labels),
-        generator(product, atom_labels=atom_labels),
-        generator(ts, atom_labels=atom_labels),
+        generator(component, atom_labels=atom_labels)
+        for component in (graph.reactant(), graph.product(), ts)
     ]
-
-    stacked = np.empty((n_atoms, len(color_iters)), dtype=np.int64)
-    counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
-    for _ in counter:
-        for axis, it in enumerate(color_iters):
-            color = next(it)
-            assert len(color) == n_atoms, (
-                f"len(color): {len(color)}, n_atoms: {n_atoms}, axis: {axis}"
-            )
-            np.copyto(stacked[..., axis], color)
+    stacked = np.empty((graph.n_atoms, len(color_iters)), dtype=np.int64)
+    rounds = itertools.count() if max_iter is None else range(max_iter + 1)
+    for _ in rounds:
+        for column, colors in zip(stacked.T, color_iters):
+            layer = next(colors)
+            assert len(layer) == graph.n_atoms
+            np.copyto(column, layer)
         yield stacked
 
 
@@ -520,43 +509,36 @@ def reaction_circular_stereo_generator(
 
 
 def _color_refine(
-    graph: MolGraph,
-    generator: Callable,
-    max_iter: int | None = None,
-    atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    layers: Iterator[np.ndarray],
+    max_iter: int | None,
+    *,
     stable_rounds: int = 1,
 ) -> np.ndarray:
-    sm_generator = generator(graph, atom_labels=atom_labels)
-    n_atoms = graph.n_atoms
+    """Stop when no component has split a color class for the required rounds."""
 
-    atom_hash = next(sm_generator)
-    if n_atoms == 0:
-        return atom_hash
-
-    def class_counts(colors):
+    def class_counts(colors: np.ndarray) -> tuple[int, ...]:
         if colors.ndim == 1:
             return (np.unique(colors).size,)
-        return tuple(np.unique(column).size for column in colors.T)
+        return tuple(np.unique(col).size for col in colors.T)
 
-    n_atom_classes = class_counts(atom_hash)
-    last_split = 0
+    colors = next(layers)
+    if colors.size == 0:
+        return colors
 
-    counter = itertools.count(1) if max_iter is None else range(1, max_iter + 1)
-    for radius in counter:
-        atom_hash = next(sm_generator)
-        new_n_classes = class_counts(atom_hash)
-        if any(new < old for new, old in zip(new_n_classes, n_atom_classes)):
+    counts = class_counts(colors)
+    stable = 0
+    rounds = itertools.count() if max_iter is None else range(max_iter)
+    for _ in rounds:
+        colors = next(layers)
+        previous, counts = counts, class_counts(colors)
+        if any(new < old for new, old in zip(counts, previous)):
             raise RuntimeError("Number of atom classes decreased.")
-        if stable_rounds == 1 and new_n_classes == (n_atoms,):
+        if stable_rounds == 1 and counts == (len(colors),):
             break
-
-        if new_n_classes != n_atom_classes:
-            n_atom_classes = new_n_classes
-            last_split = radius
-        elif radius - last_split >= stable_rounds:
+        stable = stable + 1 if counts == previous else 0
+        if stable >= stable_rounds:
             break
-
-    return atom_hash
+    return colors
 
 
 def color_refine_mg(
@@ -564,12 +546,7 @@ def color_refine_mg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    return _color_refine(
-        graph=graph,
-        generator=circular_generator,
-        max_iter=max_iter,
-        atom_labels=atom_labels,
-    )
+    return _color_refine(circular_generator(graph, atom_labels), max_iter)
 
 
 def _has_specified_allene(descriptors: Iterable[AtomStereo | None]) -> bool:
@@ -586,10 +563,8 @@ def color_refine_smg(
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     # A split can reach an allene center two rounds later.
     return _color_refine(
-        graph=graph,
-        generator=circular_stereo_generator,
-        max_iter=max_iter,
-        atom_labels=atom_labels,
+        circular_stereo_generator(graph, atom_labels),
+        max_iter,
         stable_rounds=2 if _has_specified_allene(graph.atom_stereo.values()) else 1,
     )
 
@@ -599,12 +574,8 @@ def color_refine_crg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    return _color_refine(
-        graph=graph,
-        generator=reaction_circular_generator,
-        max_iter=max_iter,
-        atom_labels=atom_labels,
-    )
+    layers = reaction_circular_generator(graph, atom_labels=atom_labels)
+    return _color_refine(layers, max_iter)
 
 
 def color_refine_scrg(
@@ -617,23 +588,16 @@ def color_refine_scrg(
         for changes in graph.atom_stereo_changes.values()
     ):
         # Combined colors can stabilize before the individual components do.
-        colors = _color_refine(
-            graph=graph,
-            generator=_reaction_component_colors,
-            max_iter=max_iter,
-            atom_labels=atom_labels,
-            stable_rounds=2,
+        layers = _reaction_component_colors(
+            graph, circular_stereo_generator, atom_labels
         )
+        colors = _color_refine(layers, max_iter, stable_rounds=2)
         hashed = _numpy_int_tuple_hash(colors)
         hashed.setflags(write=False)
         return hashed
 
-    return _color_refine(
-        graph=graph,
-        generator=reaction_circular_stereo_generator,
-        max_iter=max_iter,
-        atom_labels=atom_labels,
-    )
+    layers = reaction_circular_stereo_generator(graph, atom_labels=atom_labels)
+    return _color_refine(layers, max_iter)
 
 
 def color_refine_hash_mg(graph: MolGraph) -> int:
