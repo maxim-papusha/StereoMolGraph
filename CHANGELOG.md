@@ -3,6 +3,7 @@
 
 ## [unreleased]
 
+- Move stereoisomer generation to `stereomolgraph.algorithms.isomers`. When migrating from `experimental`, flip any explicit `enantiomers` flag.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
@@ -15,6 +16,7 @@
 ### Fixed
 
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
+- Preserve fixed stereo during generation. Mirror bond stereo and reaction stages in `enantiomer()`.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 
 ## [0.0.21b]
