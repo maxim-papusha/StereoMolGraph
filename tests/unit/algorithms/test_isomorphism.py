@@ -129,3 +129,12 @@ class TestIsomorphismSMG(TestIsomorphismMG):
 
 class TestIsomorphismSCRG(TestIsomorphismCRG, TestIsomorphismSMG):
     _TestClass: type[StereoCondensedReactionGraph] = StereoCondensedReactionGraph
+
+
+def test_hydrogen_chloride_matches_its_copy():
+    graph = StereoMolGraph()
+    graph.add_atom(0, "H")
+    graph.add_atom(1, "Cl")
+    graph.add_bond(0, 1)
+
+    assert graph == graph.copy()
