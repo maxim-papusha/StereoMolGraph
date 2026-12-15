@@ -65,6 +65,13 @@ API reference
     :inherited-members:
     :show-inheritance:
 
+.. autoclass:: stereomolgraph.stereodescriptors.Allene
+    :no-index-entry:
+    :members:
+    :member-order: alphabetical
+    :inherited-members:
+    :show-inheritance:
+
 .. autoclass:: stereomolgraph.stereodescriptors.SquarePlanar
     :no-index-entry:
     :members:

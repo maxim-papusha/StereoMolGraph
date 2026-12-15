@@ -12,7 +12,9 @@ from stereomolgraph.graphs.mg import AtomId, MolGraph
 from stereomolgraph.graphs.scrg import StereoCondensedReactionGraph
 from stereomolgraph.graphs.smg import StereoMolGraph
 from stereomolgraph.periodic_table import SYMBOLS
+from stereomolgraph.rdmol2graph import _allene_from_neighbors
 from stereomolgraph.stereodescriptors import (
+    Allene,
     AtropBond,
     Octahedral,
     PlanarBond,
@@ -59,11 +61,32 @@ def set_bond_orders(
     allow_charged_fragments=False,
     charge=0,
 ) -> Chem.rdchem.RWMol:
+    axes = []
+    if isinstance(graph, StereoMolGraph):
+        axes = [
+            s.atoms[:3] for s in graph.atom_stereo.values() if isinstance(s, Allene)
+        ]
+
+    valence_graph = graph
+    if axes:
+        # Reserve the pi bonds and any implicit H in the single-bond input.
+        valence_graph = MolGraph(graph)
+        hydrogen = max(graph.atoms) + 1
+        for axis in axes:
+            for carbon in axis:
+                for _ in range(4 - len(valence_graph.neighbors[carbon])):
+                    valence_graph.add_atom(hydrogen, "H")
+                    valence_graph.add_bond(carbon, hydrogen)
+                    hydrogen += 1
+
     bo = connectivity2bond_orders(
-        graph=graph,
+        graph=valence_graph,
         allow_charged_fragments=allow_charged_fragments,
         charge=charge,
     )
+    for center, end1, end2 in axes:
+        for end in (end1, end2):
+            bo.bond_order[frozenset((center, end))] = 2
 
     # Map atom identifiers to RDKit indices in the constructed molecule
     map_num_idx_dict: dict[AtomId, RDKitAtomId] = {
@@ -211,6 +234,27 @@ def stereo_mol_graph_to_rdmol(
             else:
                 rd_stereo = rd_tetrahedral[a_stereo.parity * -1]
             rd_atom.SetChiralTag(rd_stereo)
+
+        elif isinstance(a_stereo, Allene):
+            basis = _allene_from_neighbors(rd_atom, idx_map_num_dict, 1)
+            if a_stereo.includes(basis):
+                permutation = 0 if a_stereo.parity is None else 1
+            elif a_stereo == basis.invert():
+                permutation = 2
+            else:
+                raise ValueError("Allene stereo atoms do not match connectivity")
+
+            for bond in rd_atom.GetBonds():
+                bond.SetBondType(Chem.BondType.DOUBLE)
+                end = bond.GetOtherAtom(rd_atom)
+                if end.GetDegree() == 2:
+                    if generate_bond_orders:
+                        end.SetNoImplicit(False)
+                    else:
+                        # Unspecified ligand bonds cannot imply the H count.
+                        end.SetNumExplicitHs(1)
+            rd_atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
+            rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
 
         elif a_stereo is not None and isinstance(a_stereo, SquarePlanar):
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_SQUAREPLANAR)

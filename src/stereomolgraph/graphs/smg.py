@@ -330,9 +330,8 @@ class StereoMolGraph(MolGraph):
     ) -> Self:
         """
         Creates a StereoMolGraph from an RDKit Mol object.
-        All hydrogens have to be explicit.
-        Stereo information is conserved for tetrahedral atoms and
-        double bonds.
+        Hydrogens must be explicit except for one H per allene end.
+        Preserves tetrahedral, allene and double-bond stereochemistry.
 
         :param rdmol: RDKit Mol object
         :param stereo_complete: If True, we assume that the stereochemistry

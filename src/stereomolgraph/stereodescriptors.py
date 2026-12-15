@@ -317,6 +317,29 @@ class Tetrahedral(
         return self.atoms[0]
 
 
+class Allene(
+    _StereoMixin[tuple[int, int, int, OInt, OInt, OInt, OInt], ChiralParity],
+):
+    """Axial C=C=C stereochemistry, detectable at radius two or later.
+
+    Order atoms as ``(center, left, right, L1, L2, R1, R2)`` with ``None`` for
+    implicit H. Swapping the ligands at one end inverts the parity.
+    RDKit SMILES may omit the ``CHI_ALLENE`` tag.
+    """
+
+    INVERSION = (0, 1, 2, 4, 3, 5, 6)
+    PERMUTATION_GROUP = (
+        (0, 1, 2, 3, 4, 5, 6),
+        (0, 1, 2, 4, 3, 6, 5),
+        (0, 2, 1, 5, 6, 3, 4),
+        (0, 2, 1, 6, 5, 4, 3),
+    )
+
+    @property
+    def central_atom(self) -> AtomId:
+        return self.atoms[0]
+
+
 class SquarePlanar(
     _StereoMixin[tuple[int, OInt, OInt, OInt, OInt], AchiralParity],
 ):
