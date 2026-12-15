@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import itertools
-from collections import defaultdict, deque
+from collections import defaultdict
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -622,108 +622,121 @@ def modulo_fold(vec: np.ndarray, n_bits: int = 1024, count: bool = True) -> np.n
     return fp
 
 
+def _circular_fingerprint(
+    graph: MolGraph,
+    gen: Iterator[np.ndarray],
+    radii: Sequence[int],
+    *,
+    n_bits: int | None,
+    count: bool,
+    accumulate: bool,
+    include_hydrogens: bool,
+    deduplicate_atom_sets: bool,
+) -> np.ndarray:
+    """Collect each requested radius before folding the identifiers."""
+    centers = (
+        np.arange(graph.n_atoms)
+        if include_hydrogens
+        else np.flatnonzero(np.asarray(graph.atom_types) != 1)
+    )
+    if deduplicate_atom_sets:
+        neighbors = graph.neighbors
+        atoms = tuple(graph.atoms)
+        atom_sets = {atom: frozenset((atom,)) for atom in atoms}
+
+    layers = []
+    for radius, colors in zip(radii, gen):
+        if deduplicate_atom_sets and radius > 0:
+            # Grow all environments by one bond, including hydrogen neighbors.
+            atom_sets = {
+                atom: atom_sets[atom].union(*(atom_sets[n] for n in adjacent))
+                for atom, adjacent in neighbors.items()
+            }
+        if not accumulate and radius != radii[-1]:
+            continue
+
+        if not deduplicate_atom_sets or radius == 0:
+            layers.append(colors[centers])
+            continue
+
+        smallest: dict[frozenset[int], np.int64] = {}
+        for index in centers:
+            group = atom_sets[atoms[index]]
+            color = colors[index]
+            smallest[group] = min(color, smallest.get(group, color))
+        layers.append(np.fromiter(smallest.values(), dtype=np.int64))
+
+    fp = np.concatenate(layers) if layers else np.empty(0, dtype=np.int64)
+    if n_bits:
+        return modulo_fold(fp, n_bits, count=count)
+    if count:
+        return fp
+    try:
+        return np.unique(fp, sorted=False)
+    except TypeError:  # NumPy < 2.3 has no sorted keyword.
+        return np.unique(fp)
+
+
 def circular_fingerprint(
     graph: MolGraph,
     radius: int = 3,
-    n_bits: int = 2048,
+    n_bits: int | None = 2048,
     count: bool = True,
     accumulate: bool = True,
     include_hydrogens: bool = False,
+    *,
+    deduplicate_atom_sets: bool = False,
 ) -> np.ndarray:
-    """Build a circular fingerprint for a molecular graph.
-
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    """Build a 1-WL circular fingerprint for a molecular graph.
 
     :param graph: Molecular graph to fingerprint.
-    :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
-    :param accumulate: Whether to include identifiers from all radii up to
-        ``radius`` instead of only the final radius.
-    :param include_hydrogens: Whether to include hydrogen-centered
-        environments.
+    :param radius: Maximum bond radius to include. Radius zero uses atom types.
+    :param n_bits: Length of the folded fingerprint. Use ``0`` or ``None`` to
+        return unfolded identifiers.
+    :param count: Count occurrences instead of recording presence.
+    :param accumulate: Include all radii up to ``radius`` or only the final radius
+        if false.
+    :param include_hydrogens: Include hydrogen-centered environments. Hydrogens
+        can belong to the environment of any center.
+    :param deduplicate_atom_sets: At each radius, keep the smallest unfolded
+        identifier among centers whose environments contain the same atom IDs.
     """
-    gen = circular_generator(graph)
-
-    all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
-
-    if include_hydrogens:
-        for _, colors in zip(range(radius + 1), gen):
-            all_colors.append(colors.copy() if accumulate else colors)
-
-    elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
-        for _, colors in zip(range(radius + 1), gen):
-            # colors is always copied because of fancy indexing
-            all_colors.append(colors[non_hydrogens])
-
-    if not all_colors:
-        return np.zeros(n_bits, dtype=np.uint32)
-
-    fp = np.concatenate(all_colors)
-    if n_bits:
-        fp = modulo_fold(fp, n_bits, count=count)
-    elif not n_bits and not count:
-        fp = np.unique(fp, sorted=False)
-    return fp
+    return _circular_fingerprint(
+        graph,
+        circular_generator(graph),
+        range(radius + 1),
+        n_bits=n_bits,
+        count=count,
+        accumulate=accumulate,
+        include_hydrogens=include_hydrogens,
+        deduplicate_atom_sets=deduplicate_atom_sets,
+    )
 
 
 def circular_stereo_fingerprint(
     graph: StereoMolGraph,
     radius: int = 3,
-    n_bits: int = 2048,
+    n_bits: int | None = 2048,
     count: bool = True,
     accumulate: bool = True,
     include_hydrogens: bool = False,
+    *,
+    deduplicate_atom_sets: bool = False,
 ) -> np.ndarray:
-    """Build a circular stereo fingerprint for a molecular graph.
+    """Build a circular stereo fingerprint starting at bond radius one.
 
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
-
-    :param graph: Molecular graph to fingerprint.
-    :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
-    :param accumulate: Whether to include identifiers from all radii up to
-        ``radius`` instead of only the final radius.
-    :param include_hydrogens: Whether to include hydrogen-centered
-        environments.
+    Options follow :func:`circular_fingerprint`, including per-radius
+    deduplication by atom set before folding.
     """
     gen = circular_stereo_generator(graph)
-
-    # Skip iteration 0 (atom types only) — start from radius 1
-    next(gen)
-
-    all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
-
-    if include_hydrogens:
-        for _, colors in zip(range(1, radius + 1), gen):
-            all_colors.append(colors.copy() if accumulate else colors)
-
-    elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
-        for _, colors in zip(range(1, radius + 1), gen):
-            # colors is always copied because of fancy indexing
-            all_colors.append(colors[non_hydrogens])
-
-    if not all_colors:
-        return np.zeros(n_bits, dtype=np.uint32)
-
-    fp = np.concatenate(all_colors)
-    if n_bits:
-        fp = modulo_fold(fp, n_bits, count=count)
-    elif not n_bits and not count:
-        fp = np.unique(fp, sorted=False)
-    return fp
+    next(gen)  # Skip radius zero (atom types).
+    return _circular_fingerprint(
+        graph,
+        gen,
+        range(1, radius + 1),
+        n_bits=n_bits,
+        count=count,
+        accumulate=accumulate,
+        include_hydrogens=include_hydrogens,
+        deduplicate_atom_sets=deduplicate_atom_sets,
+    )
