@@ -110,6 +110,7 @@ def label_hash(
         ]
     return np.array(atom_hash, dtype=np.int64)
 
+
 def circular_generator(
     mg: MolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
@@ -192,9 +193,7 @@ def circular_stereo_generator(
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
 
-    init_atom_hash = (
-        label_hash(smg) if atom_labels is None else atom_labels
-    )
+    init_atom_hash = label_hash(smg) if atom_labels is None else atom_labels
     atom_hash = np.append(init_atom_hash, 0)  # 0 for "None" in Stereo.atoms
 
     atom_hash_view = atom_hash[:-1].view()

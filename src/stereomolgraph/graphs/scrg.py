@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Generic, Optional
+from typing import TYPE_CHECKING, Generic, Optional
 
 from typing_extensions import Self, TypeVar, override
 
@@ -26,6 +26,9 @@ from stereomolgraph.stereodescriptors import (
 from stereomolgraph.xyz2graph import (
     stero_from_geometry,
 )
+
+if TYPE_CHECKING:
+    import numpy as np
 
 S = TypeVar("S", bound="Stereo")
 

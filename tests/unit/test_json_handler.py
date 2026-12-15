@@ -12,7 +12,7 @@ from stereomolgraph import (
 from stereomolgraph.coords import Geometry
 from stereomolgraph.experimental import JSONHandler
 from stereomolgraph.graphs.crg import Change
-from stereomolgraph.stereodescriptors import RigidBond33, PlanarBond, Tetrahedral
+from stereomolgraph.stereodescriptors import PlanarBond, RigidBond33, Tetrahedral
 
 
 def _build_sample_molgraph() -> MolGraph:
@@ -177,3 +177,77 @@ def test_json_roundtrip_from_dict(sample_molgraph: MolGraph) -> None:
 
     assert isinstance(deserialized, MolGraph)
     assert deserialized == sample_molgraph
+
+
+@pytest.mark.parametrize(
+    "graph_type",
+    [MolGraph, StereoMolGraph, CondensedReactionGraph, StereoCondensedReactionGraph],
+)
+def test_json_roundtrip_atom_and_bond_attributes(graph_type: type[MolGraph]) -> None:
+    graph = graph_type()
+    graph.add_atom(8, "C", isotope=13, charge=-1)
+    graph.set_atom_attribute(
+        8, "metadata", {"labels": ["carbon", None], "active": True}
+    )
+    graph.set_atom_attribute(8, "atom", "sample")
+    graph.add_atom(3, "H")
+    graph.add_atom(5, "H", isotope=2)
+    graph.add_atom(0, "F")
+    graph.add_bond(8, 3, bond_order=1)
+    graph.set_bond_attribute(8, 3, "atom1", 8)
+    graph.add_bond(8, 5)
+    if isinstance(graph, CondensedReactionGraph):
+        graph.add_formed_bond(3, 0, evidence=["formed"])
+        graph.add_broken_bond(5, 0, evidence=["broken"])
+        graph.add_fleeting_bond(3, 5, evidence=["fleeting"])
+    else:
+        graph.set_bond_attribute(8, 3, "reaction", "custom")
+
+    serialized = JSONHandler.json_serialize(graph.freeze())
+    restored = JSONHandler.json_deserialize(serialized)
+
+    assert type(restored) is graph_type
+    assert restored.atoms_with_attributes == graph.atoms_with_attributes
+    assert restored.bonds_with_attributes == graph.bonds_with_attributes
+    assert restored == graph
+    assert hash(restored) == hash(graph)
+
+
+@pytest.mark.parametrize(
+    ("isotopes", "message"),
+    [
+        ([["4", 13], [4, 12]], "Duplicate isotope entry for atom 4"),
+        ([[99, 13]], "reference unknown atoms"),
+        ([[4.5, 13]], "Invalid atom ID"),
+    ],
+)
+def test_json_rejects_ambiguous_legacy_isotope_entries(isotopes, message) -> None:
+    payload = {"MolGraph": {"Atoms": [[4, "C"]], "Isotopes": isotopes}}
+    with pytest.raises(ValueError, match=message):
+        JSONHandler.json_deserialize(json.dumps(payload))
+
+
+def test_json_accepts_numeric_string_atom_ids_in_legacy_isotope_entries() -> None:
+    payload = {"MolGraph": {"Atoms": [["4", "C"]], "Isotopes": [["4", 13]]}}
+    graph = JSONHandler.json_deserialize(json.dumps(payload))
+    assert graph.get_atom_isotope(4) == 13
+
+
+def test_json_retains_fleeting_bond_stereo_and_legacy_topology() -> None:
+    graph = StereoCondensedReactionGraph()
+    graph.add_atom(0, "H", isotope=2)
+    graph.add_atom(1, "C", isotope=13)
+    graph.add_atom(2, "C")
+    graph.add_atom(3, "F")
+    graph.add_bond(0, 1)
+    graph.add_bond(2, 3)
+    graph.add_fleeting_bond(1, 2)
+    stereo = PlanarBond((0, None, 1, 2, 3, None), 0)
+    graph.set_bond_stereo_change(fleeting=stereo)
+
+    payload = JSONHandler.as_dict(graph)
+    assert [1, 2] in payload["StereoCondensedReactionGraph"]["Bonds"]
+
+    restored = JSONHandler.json_deserialize(json.dumps(payload))
+    assert restored.get_bond_stereo_change((1, 2)) == {Change.FLEETING: stereo}
+    assert restored == graph

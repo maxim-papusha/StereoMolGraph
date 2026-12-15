@@ -36,6 +36,7 @@ class MolGraph:
     Graph representing a molecular entity. Nodes represent atoms and edges
     represent bonds. All nodes have an `atom_type` attribute of type `Element`.
     The optional `isotope` attribute is an integer mass number (0 if unspecified).
+    Atom types and isotope mass numbers both contribute to graph identity.
     The node ids should be integers. The graph is considered equal to another
     graph, iff. they are isomorphic and of the same type.
     """
@@ -90,7 +91,6 @@ class MolGraph:
             self._bond_attrs = dict(self._bond_attrs)
         self._hash_cache = None
         self._color_cache = None
-
 
     def _compute_colors(self) -> np.ndarray:
         """Compute the color refinement array. Override in subclasses."""
@@ -282,13 +282,11 @@ class MolGraph:
         Unspecified isotopes are not stored to preserve existing attributes.
         """
         self._check_mutable()
-        atom_type = PERIODIC_TABLE[atom_type]
         isotope = self._validate_isotope(isotope)
-        self._atom_attrs[atom] = {
-            "atom_type": atom_type,
-            **({"isotope": isotope} if isotope else {}),
-            **attr,
-        }
+        attrs = {"atom_type": PERIODIC_TABLE[atom_type], **attr}
+        if isotope:
+            attrs["isotope"] = isotope
+        self._atom_attrs[atom] = attrs
 
     def remove_atom(self, atom: AtomId):
         """Removes atom from graph.

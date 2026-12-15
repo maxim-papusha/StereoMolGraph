@@ -213,26 +213,7 @@ class CondensedReactionGraph(MolGraph):
                                 defaults to True
         :return: Reactant of the reaction
         """
-        product = MolGraph()
-        for atom in self.atoms:
-            if keep_attributes is True:
-                attrs = self._atom_attrs[atom]
-            else:
-                attrs = {
-                    "atom_type": self._atom_attrs[atom]["atom_type"],
-                    "isotope": self.get_atom_isotope(atom),
-                }
-            product.add_atom(atom, **attrs)
-        for bond in self.bonds:
-            bond_reaction = self._bond_attrs[bond].get("reaction", None)
-            if bond_reaction is None or bond_reaction == Change.BROKEN:
-                if keep_attributes is True:
-                    attrs = self._bond_attrs[bond].copy()
-                    attrs.pop("reaction", None)
-                else:
-                    attrs = {}
-                product.add_bond(*bond, **attrs)
-        return product
+        return self._reaction_side(Change.BROKEN, keep_attributes)
 
     def product(self, keep_attributes: bool = True) -> MolGraph:
         """Product of the reaction
@@ -244,26 +225,26 @@ class CondensedReactionGraph(MolGraph):
                                 defaults to True
         :return: Product of the reaction
         """
-        product = MolGraph()
+        return self._reaction_side(Change.FORMED, keep_attributes)
+
+    def _reaction_side(
+        self, included_change: Change, keep_attributes: bool
+    ) -> MolGraph:
+        graph = MolGraph()
         for atom in self.atoms:
-            if keep_attributes is True:
-                attrs = self._atom_attrs[atom]
-            else:
-                attrs = {
-                    "atom_type": self._atom_attrs[atom]["atom_type"],
-                    "isotope": self.get_atom_isotope(atom),
-                }
-            product.add_atom(atom, **attrs)
-        for bond in self.bonds:
-            bond_reaction = self._bond_attrs[bond].get("reaction", None)
-            if bond_reaction is None or bond_reaction == Change.FORMED:
-                if keep_attributes is True:
-                    attrs = self._bond_attrs[bond].copy()
-                    attrs.pop("reaction", None)
-                else:
-                    attrs = {}
-                product.add_bond(*bond, **attrs)
-        return product
+            graph.add_atom(
+                atom, self.get_atom_type(atom), isotope=self.get_atom_isotope(atom)
+            )
+            if keep_attributes:
+                graph._atom_attrs[atom].update(self._atom_attrs[atom])
+
+        for bond, attrs in self._bond_attrs.items():
+            if attrs.get("reaction") in (None, included_change):
+                graph.add_bond(*bond)
+                if keep_attributes:
+                    graph._bond_attrs[bond].update(attrs)
+                    graph._bond_attrs[bond].pop("reaction", None)
+        return graph
 
     def ts(self) -> MolGraph:
         return MolGraph(self)
