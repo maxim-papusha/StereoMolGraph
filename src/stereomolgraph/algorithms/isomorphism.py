@@ -43,6 +43,7 @@ class _Parameters(NamedTuple):
     :ivar g2_stereo: Stereochemistry of the second graph
     :ivar g1_stereo_changes: Stereochemistry changes of the first graph
     :ivar g2_stereo_changes: Stereochemistry changes of the second graph
+    :ivar subgraph: Whether the first graph is an induced subgraph pattern
     """
 
     # Neighborhood
@@ -63,6 +64,7 @@ class _Parameters(NamedTuple):
 
     g1_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
     g2_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
+    subgraph: bool
 
 
 class _State(NamedTuple):
@@ -172,18 +174,8 @@ def _sanity_check_and_init(
         ):
             return None
 
-    elif subgraph:
-        if len(g1_nbrhd) > len(g2_nbrhd):
-            ValueError("The second graph must be larger than the first one.")
-        elif len(g1_nbrhd) == len(g2_nbrhd):
-            raise ValueError(
-                "Both graphs have the same number of atoms. "
-                "Do not use subgraph isomorphism in this case."
-            )
-        elif Counter(len(nbr) for nbr in g1_nbrhd.values()) > Counter(
-            len(nbr) for nbr in g2_nbrhd.values()
-        ):
-            return None
+    elif len(g1_nbrhd) > len(g2_nbrhd):
+        return None
 
     if atom_labels is None:
         g1_labels = {a: h for a, h in zip(g1.atoms, label_hash(g1))}
@@ -194,10 +186,7 @@ def _sanity_check_and_init(
     g1_labels_counter = Counter(g1_labels.values())
     g2_labels_counter = Counter(g2_labels.values())
 
-    if not subgraph and g1_labels_counter != g2_labels_counter:
-        return None
-
-    elif subgraph and g1_labels_counter > g2_labels_counter:
+    if not g1_labels_counter <= g2_labels_counter:
         return None
 
     g1_stereo: defaultdict[AtomId, list[Stereo]] = defaultdict(list)
@@ -269,6 +258,7 @@ def _sanity_check_and_init(
         g2_stereo,
         g1_stereo_changes,
         g2_stereo_changes,
+        subgraph,
     )
 
     state = _State({}, {}, set(), set(g1_nbrhd), set(), set(g2_nbrhd))
@@ -341,15 +331,15 @@ def vf2pp_all_isomorphisms(
     or several names to compare both their presence and their values. NumPy
     arrays must have the same shape and elements.
 
-    :param g1: First graph
-    :param g2: Second graph
+    :param g1: First graph or subgraph pattern
+    :param g2: Second graph or target
     :param atom_labels: Graph-ordered label arrays to use in place of atom types.
     :param atom_attributes: Additional atom attributes to match, e.g. ``"charge"``.
     :param bond_attributes: Additional bond attributes to match, e.g. ``"bond_order"``.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
-    :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
-                     (Currently only limited support and not well tested.)
+    :param subgraph: Match g1 to an induced subgraph of g2. Pattern stereo
+                     constrains the target via ``Stereo.includes()``.
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
@@ -404,21 +394,11 @@ def vf2pp_all_isomorphisms(
     feasibility_funcs: list[Callable[[AtomId, AtomId, _State, _Parameters], bool]] = []
     if atoms1 or atoms2 or bonds1 or bonds2:
         feasibility_funcs.append(attributes_match)
-    if subgraph:
-        feasibility_funcs.append(_subgraph_feasibility)
-        if stereo:
-            feasibility_funcs.append(_subgraph_stereo_feasibility)
-        if stereo_change:
-            feasibility_funcs.append(_subgraph_stereo_change_feasibility)
-
-    elif not subgraph:
-        feasibility_funcs.append(_graph_feasibility)
-        if stereo:
-            feasibility_funcs.append(_stereo_feasibility)
-        if stereo_change:
-            feasibility_funcs.append(_stereo_change_feasibility)
-    else:
-        raise ValueError("Invalid combination of parameters.")
+    feasibility_funcs.append(_subgraph_feasibility if subgraph else _graph_feasibility)
+    if stereo:
+        feasibility_funcs.append(_stereo_feasibility)
+    if stereo_change:
+        feasibility_funcs.append(_stereo_change_feasibility)
 
     feasibility = _wrap_all(*feasibility_funcs)
     revert_state = _revert_state
@@ -519,11 +499,17 @@ def _subgraph_feasibility(
     u: AtomId, v: AtomId, state: _State, params: _Parameters
 ) -> bool:
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
-    _, _, frontier1, external1, frontier2, external2 = state
+    mapping, inverted_mapping, frontier1, external1, frontier2, external2 = state
+
+    # An induced match preserves non-bonds as well as bonds between mapped atoms.
+    if {mapping[n] for n in g1_nbrhd[u] if n in mapping} != {
+        n for n in g2_nbrhd[v] if n in inverted_mapping
+    }:
+        return False
 
     counter1 = Counter(g1_labels[n] for n in g1_nbrhd[u] if n in frontier1)
     counter2 = Counter(g2_labels[n] for n in g2_nbrhd[v] if n in frontier2)
-    if counter1 > counter2:
+    if not counter1 <= counter2:
         return False
 
     counter1 = Counter(g1_labels[n] for n in g1_nbrhd[u] if n in external1)
@@ -551,17 +537,9 @@ def _stereo_feasibility(
         if all([a in state.inverted_mapping or a is None for a in stereo.atoms])
     ]
 
-    if len(s2) != len(s1):
-        return False
-
-    if all(s in s2 for s in s1):
-        return True
-    return False
-
-
-def _subgraph_stereo_feasibility(
-    u: AtomId, v: AtomId, state: _State, params: _Parameters
-) -> bool: ...  # TODO
+    if params.subgraph:
+        return all(any(stereo.includes(candidate) for candidate in s2) for stereo in s1)
+    return len(s1) == len(s2) and all(stereo in s2 for stereo in s1)
 
 
 def _stereo_change_feasibility(
@@ -591,16 +569,15 @@ def _stereo_change_feasibility(
         and all([a in state.inverted_mapping or a is None for a in stereo.atoms])
     }
 
-    if s1 == s2:
-        return True
-    return False
-
-
-def _subgraph_stereo_change_feasibility(
-    u: AtomId, v: AtomId, state: _State, params: _Parameters
-) -> bool:
-    ...
-    # TODO: Implement subgraph stereo change feasibility check
+    if params.subgraph:
+        return all(
+            any(
+                change == candidate_change and stereo.includes(candidate)
+                for candidate_change, candidate in s2
+            )
+            for change, stereo in s1
+        )
+    return s1 == s2
 
 
 def _matching_order(params: _Parameters) -> list[AtomId]:

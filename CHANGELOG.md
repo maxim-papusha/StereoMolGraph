@@ -4,6 +4,7 @@
 ## [unreleased]
 
 - Add `includes()` for matching undefined stereo.
+- Support induced subgraph matching with stereochemical constraints.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.
