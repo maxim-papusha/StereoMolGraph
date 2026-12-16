@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import TypeVar
 
 from stereomolgraph import AtomId, Bond, StereoMolGraph
+from stereomolgraph.algorithms._automorphism import stabilizer_orbit
 from stereomolgraph.algorithms.circular import color_refine_smg
-from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
+from stereomolgraph.algorithms.isomorphism import (
+    _automorphism_generators,
+    vf2pp_all_isomorphisms,
+)
 from stereomolgraph.stereodescriptors import (
     OInt,
     PlanarBond,
@@ -69,9 +72,19 @@ def get_automorphism_classes(
 def atom_automorphism_classes(
     smg: StereoMolGraph,
     mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
+    *,
+    prune_automorphisms: bool = False,
 ) -> dict[AtomId, set[AtomId]]:
+    """Return atoms grouped by orbit under stereo-preserving automorphisms.
+
+    Enable pruning to use generators. Supplied mappings take precedence.
+    """
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        mappings = (
+            _automorphism_generators(smg)
+            if prune_automorphisms
+            else vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        )
 
     return get_automorphism_classes(
         smg.atoms,
@@ -83,13 +96,19 @@ def atom_automorphism_classes(
 def bond_automorphism_classes(
     smg: StereoMolGraph,
     mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
+    *,
+    prune_automorphisms: bool = False,
 ) -> dict[Bond, set[Bond]]:
-    """
-    Bonds are only considered if both of its atoms have other substituents
-    and therefore can have a internal rotation.
+    """Return bonds grouped by orbit under stereo-preserving automorphisms.
+
+    Enable pruning to use generators. Supplied mappings take precedence.
     """
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        mappings = (
+            _automorphism_generators(smg)
+            if prune_automorphisms
+            else vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        )
 
     classes = get_automorphism_classes(
         {bond for bond in smg.bonds},
@@ -100,20 +119,33 @@ def bond_automorphism_classes(
     return classes
 
 
-def symmetry_number(graph: StereoMolGraph, atom_labels=None) -> int:
-    """
-    Calculated from the number of graph isomorphisms which conserve the
-    stereo information.
-    symmetry_number = internal_symmetry_number * rotational_symmetry_number
-    """
-    if atom_labels is None:
-        atom_labels = color_refine_smg(graph, atom_labels=atom_labels)
+def symmetry_number(
+    graph: StereoMolGraph, atom_labels=None, *, prune_automorphisms: bool = False
+) -> int:
+    """Count stereo-preserving molecular automorphisms.
 
-    mappings = vf2pp_all_isomorphisms(
-        graph, graph, stereo=True, atom_labels=(atom_labels, atom_labels)
-    )
-    # most efficient way to get the len of a generator
-    return deque(enumerate(mappings, 1), maxlen=1)[0][0]
+    With pruning, multiply stabilizer orbit sizes instead of enumerating matches.
+    """
+    if atom_labels is None and graph.atoms:
+        atom_labels = color_refine_smg(graph)
+    if not prune_automorphisms:
+        labels = (atom_labels, atom_labels) if atom_labels is not None else None
+        return sum(
+            1
+            for _ in vf2pp_all_isomorphisms(
+                graph, graph, stereo=True, atom_labels=labels
+            )
+        )
+
+    generators = list(_automorphism_generators(graph, atom_labels=atom_labels))
+    size = 1
+    if generators:
+        # Mapping insertion order is the search order of the strong generators.
+        for atom in generators[0]:
+            if any(perm[atom] != atom for perm in generators):
+                size *= len(stabilizer_orbit([atom], generators))
+                generators = [perm for perm in generators if perm[atom] == atom]
+    return size
 
 
 def bond_symmetry_number(

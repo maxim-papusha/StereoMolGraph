@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
+from stereomolgraph.algorithms._automorphism import stabilizer_orbit
+
 from stereomolgraph.algorithms.circular import label_hash
 
 if TYPE_CHECKING:
@@ -285,6 +287,14 @@ def _wrap_all(
     return wrapper
 
 
+def _labels_by_atom(
+    graph: MolGraph, labels: np.ndarray[tuple[int], np.dtype[np.int64]]
+) -> dict[AtomId, np.int64]:
+    if len(labels) != len(graph.atoms):
+        raise ValueError("atom_labels must contain one label for each atom.")
+    return dict(zip(graph.atoms, labels, strict=True))
+
+
 def vf2pp_all_isomorphisms(
     g1: MolGraph
     | StereoMolGraph
@@ -318,22 +328,11 @@ def vf2pp_all_isomorphisms(
     """
     normalized_atom_labels = None
     if atom_labels is not None:
-        g1_atom_labels_array, g2_atom_labels_array = atom_labels
-
-        if len(g1_atom_labels_array) != len(g1.atoms):
-            raise ValueError("atom_labels must contain one label for each atom.")
-        if len(g2_atom_labels_array) != len(g2.atoms):
-            raise ValueError("atom_labels must contain one label for each atom.")
-
-        g1_atom_labels_by_atom = {
-            atom: label
-            for atom, label in zip(g1.atoms, g1_atom_labels_array, strict=True)
-        }
-        g2_atom_labels_by_atom = {
-            atom: label
-            for atom, label in zip(g2.atoms, g2_atom_labels_array, strict=True)
-        }
-        normalized_atom_labels = (g1_atom_labels_by_atom, g2_atom_labels_by_atom)
+        labels1, labels2 = atom_labels
+        normalized_atom_labels = (
+            _labels_by_atom(g1, labels1),
+            _labels_by_atom(g2, labels2),
+        )
 
     if params_state := _sanity_check_and_init(
         g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph
@@ -361,34 +360,38 @@ def vf2pp_all_isomorphisms(
     else:
         raise ValueError("Invalid combination of parameters.")
 
-    feasibility = _wrap_all(*feasibility_funcs)
+    find_candidates = _find_subgraph_candidates if subgraph else _find_candidates
+    yield from _vf2pp_search(
+        params, state, _wrap_all(*feasibility_funcs), find_candidates
+    )
+
+
+def _vf2pp_search(
+    params: _Parameters,
+    state: _State,
+    feasibility: Callable[[AtomId, AtomId, _State, _Parameters], bool],
+    find_candidates: Callable[[AtomId, _State, _Parameters], Iterable[AtomId]],
+) -> Iterator[dict[AtomId, AtomId]]:
+    """Run VF2++ with a candidate iterator that resumes after each child."""
     revert_state = _revert_state
     update_state = _update_state
-    find_candidates = _find_subgraph_candidates if subgraph else _find_candidates
 
-    # to avoid overhead
     mapping = state.mapping
     inverted_mapping = state.inverted_mapping
-    termination_length = len(g1)
-
-    # Initialize the stack
-    node_order: list[AtomId] = _matching_order(params)
-    candidates: set[AtomId] = find_candidates(node_order[0], state, params)
-
-    stack: list[tuple[AtomId, set[AtomId]]] = []
-    stack.append((node_order[0], candidates))
-
-    # Index of the node from the order, currently being examined
-    matching_atom_index = 1
+    node_order = _matching_order(params)
+    if not node_order:
+        yield {}
+        return
+    first = node_order[0]
+    stack = [(first, iter(find_candidates(first, state, params)))]
 
     while stack:
         matching_atom, candidates = stack[-1]
-        candidate = candidates.pop() if candidates else None
+        candidate = next(candidates, None)
         if candidate is None:
             # If no remaining candidates, return to a previous state,
             # and follow another branch
             stack.pop()
-            matching_atom_index -= 1
             if stack:
                 # Pop the previously added u-v pair, and look for
                 # a different candidate _v for u
@@ -402,7 +405,7 @@ def vf2pp_all_isomorphisms(
         inverted_mapping[candidate] = matching_atom
 
         if feasibility(matching_atom, candidate, state, params):
-            if len(mapping) == termination_length:
+            if len(mapping) == len(node_order):
                 yield mapping.copy()
                 mapping.pop(matching_atom)
                 inverted_mapping.pop(candidate)
@@ -410,14 +413,68 @@ def vf2pp_all_isomorphisms(
 
             update_state(matching_atom, candidate, state, params)
             # Append the next node and its candidates to the stack
-            matching_atom = node_order[matching_atom_index]
-            candidates = find_candidates(matching_atom, state, params)
-            stack.append((matching_atom, candidates))
-            matching_atom_index += 1
+            matching_atom = node_order[len(stack)]
+            stack.append(
+                (matching_atom, iter(find_candidates(matching_atom, state, params)))
+            )
 
-        else:  # if not feaseble
+        else:
             mapping.pop(matching_atom)
             inverted_mapping.pop(candidate)
+
+
+def _automorphism_generators(
+    graph: StereoMolGraph,
+    *,
+    atom_labels: np.ndarray[tuple[int], np.dtype[np.int64]] | None = None,
+) -> Iterator[dict[AtomId, AtomId]]:
+    """Yield strong generators of the stereo-preserving automorphism group.
+
+    Search the identity child first. Two automorphisms with the same first
+    moved atom and image differ by a permutation in that child's stabilizer.
+    """
+    labels = None
+    if atom_labels is not None:
+        by_atom = _labels_by_atom(graph, atom_labels)
+        labels = (by_atom, by_atom)
+    initialized = _sanity_check_and_init(graph, graph, labels, stereo=True)
+    assert initialized is not None
+    params, state = initialized
+    generators: list[dict[AtomId, AtomId]] = []
+
+    def candidates(
+        atom: AtomId, state: _State, params: _Parameters
+    ) -> Iterator[AtomId]:
+        remaining = _find_candidates(atom, state, params)
+        while remaining:
+            if atom in remaining:
+                target = atom
+                remaining.remove(atom)
+            else:
+                target = remaining.pop()
+            previous_count = len(generators)
+            yield target
+            if not remaining:
+                return
+
+            # VF2++ has undone this assignment. Below the first moved atom,
+            # backtrack immediately after finding a witness for its image.
+            if len(generators) > previous_count and any(
+                source != image for source, image in state.mapping.items()
+            ):
+                return
+            if generators:
+                # Post-composition must preserve the mapped targets pointwise.
+                remaining -= stabilizer_orbit(
+                    [target], generators, state.inverted_mapping
+                )
+
+    feasibility = _wrap_all(_graph_feasibility, _stereo_feasibility)
+    matches = _vf2pp_search(params, state, feasibility, candidates)
+    next(matches, None)  # The first leaf is the identity.
+    for mapping in matches:
+        generators.append(mapping)
+        yield mapping
 
 
 def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters):
