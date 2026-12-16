@@ -549,7 +549,7 @@ class MolGraph:
             new_graph = self
 
         new_graph._atom_attrs = atom_attrs
-        new_graph._neighbors = neighbors
+        new_graph._neighbors = defaultdict(set, neighbors)
         new_graph._bond_attrs = bond_attrs
         return new_graph
 

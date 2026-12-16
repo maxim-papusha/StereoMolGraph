@@ -209,15 +209,16 @@ class JSONHandler:
 
         if isinstance(graph, StereoCondensedReactionGraph):
             # Each setter replaces all stages at a site, so collect them first.
-            for section, setter in (
-                ("Atom Stereo", graph.set_atom_stereo_change),
-                ("Bond Stereo", graph.set_bond_stereo_change),
+            for section, site_attr, setter in (
+                ("Atom Stereo", "central_atom", graph.set_atom_stereo_change),
+                ("Bond Stereo", "bond", graph.set_bond_stereo_change),
             ):
                 by_site = defaultdict(dict)
                 for name, stage in stages.items():
-                    for site, entry in stage.get(section, {}).items():
+                    for entry in stage.get(section, {}).values():
                         stereo = cls._stereo_from_payload(entry)
                         if stereo is not None:
+                            site = getattr(stereo, site_attr)
                             by_site[site][Change[name].value] = stereo
                 for records in by_site.values():
                     setter(**records)

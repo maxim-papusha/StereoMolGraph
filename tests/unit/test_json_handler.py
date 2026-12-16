@@ -9,6 +9,7 @@ from stereomolgraph import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.algorithms.canon import canon_atom_num
 from stereomolgraph.coords import Geometry
 from stereomolgraph.experimental import JSONHandler
 from stereomolgraph.graphs.crg import Change
@@ -202,6 +203,34 @@ def test_legacy_reaction_converts_to_stage_sections(explicit_fleeting):
     assert restored.atom_stereo_changes == graph.atom_stereo_changes
     assert restored.bond_stereo_changes == graph.bond_stereo_changes
     assert JSONHandler.json_serialize(restored) == serialized
+
+
+def test_reaction_stage_stereo_groups_by_bond_endpoints():
+    graph = StereoCondensedReactionGraph()
+    for atom in range(4):
+        graph.add_atom(atom, "C")
+    graph.add_bond(1, 2)
+    stereo = PlanarBond((0, None, 1, 2, 3, None), 0)
+    graph.set_bond_stereo_change(broken=stereo, formed=stereo)
+    payload = JSONHandler.as_dict(graph)
+    stages = payload["StereoCondensedReactionGraph"]["Changes"]
+    forms = stages["FORMED"]["Bond Stereo"]
+    forms["[1,2]"] = forms.pop("[1, 2]")
+    restored = JSONHandler.json_deserialize(json.dumps(payload))
+    assert restored.get_bond_stereo_change((1, 2)) == {
+        Change.BROKEN: stereo,
+        Change.FORMED: stereo,
+    }
+
+
+def test_canonical_json_after_relabeling_isolated_atom():
+    graph = MolGraph()
+    graph.add_atom(3, "S")
+    graph = graph.relabel_atoms({3: 8})
+    numbered = graph.relabel_atoms(dict(canon_atom_num(graph)))
+    assert JSONHandler.as_dict(numbered) == {
+        "MolGraph": {"Atoms": [(1, "S")], "Bonds": []}
+    }
 
 
 def test_json_roundtrip_molgraph(sample_molgraph: MolGraph) -> None:
