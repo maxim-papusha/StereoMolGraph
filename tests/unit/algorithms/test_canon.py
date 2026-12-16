@@ -13,6 +13,7 @@ from stereomolgraph import (
     StereoMolGraph,
 )
 from stereomolgraph.algorithms import canon
+from stereomolgraph.algorithms._automorphism import stabilizer_orbit
 from stereomolgraph.graphs.crg import Change
 from stereomolgraph.algorithms.canon import (
     _candidate_label,
@@ -186,6 +187,8 @@ def test_all_small_graphs_match_exhaustive_search():
             expected = _exhaustive_score(params)
             mapping = canon_atom_num(graph)
             assert _score(params, mapping) == expected, (n, mask)
+            pruned = canon_atom_num(graph, prune_automorphisms=True)
+            assert _score(params, pruned) == expected, (n, mask)
 
 
 def test_random_typed_graphs_match_exhaustive_search_and_relabeling():
@@ -244,6 +247,53 @@ def test_nonhydrogen_priority_precedes_color_rarity():
     params = _initialize(graph)
     params.atom_color_frequency = {0: 2, 1: 2, 2: 1}
     assert _candidate_label(0, params, {}) < _candidate_label(2, params, {})
+
+
+@pytest.mark.parametrize("kind", ["star", "cycle", "clique", "isolated", "components"])
+def test_symmetric_graphs_prune_equivalent_siblings(kind, monkeypatch):
+    n = 6
+    edges = {
+        "star": [(0, a) for a in range(1, n)],
+        "cycle": [(a, (a + 1) % n) for a in range(n)],
+        "clique": list(combinations(range(n), 2)),
+        "isolated": [],
+        "components": [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)],
+    }[kind]
+    graph = _graph(n, edges)
+    params = _initialize(graph)
+    leaves = []
+    record_leaf = canon._record_leaf
+
+    def observe_leaf(params, state):
+        leaves.append(state.current_mapping.copy())
+        record_leaf(params, state)
+
+    monkeypatch.setattr(canon, "_record_leaf", observe_leaf)
+    pruned = _search(params, prune_automorphisms=True)
+    pruned_leaves = len(leaves)
+    leaves.clear()
+    baseline = _search(params)
+    assert not baseline.automorphisms
+    assert _score(params, pruned.best_mapping) == _score(params, baseline.best_mapping)
+    assert pruned_leaves < len(leaves)
+    assert pruned.automorphisms
+
+
+def test_automorphism_pruning_is_opt_in(monkeypatch):
+    graph = _graph(4, [(0, a) for a in range(1, 4)])
+
+    def reject_pruning(*args):
+        pytest.fail("The default search must skip automorphism bookkeeping")
+
+    monkeypatch.setattr(canon, "_record_automorphism", reject_pruning)
+    monkeypatch.setattr(canon, "_prune_orbits", reject_pruning)
+    assert canon_atom_num(graph) == canon_atom_num(graph, prune_automorphisms=False)
+
+
+def test_stabilizer_orbit_fixes_prefix_and_closes_under_composition():
+    swap = {0: 1, 1: 0, 2: 5, 3: 3, 4: 4, 5: 2}
+    cycle = {0: 0, 1: 1, 2: 3, 3: 4, 4: 2, 5: 5}
+    assert stabilizer_orbit([2], [swap, cycle], {0, 1}) == {2, 3, 4}
 
 
 @pytest.mark.parametrize(
@@ -603,7 +653,11 @@ def test_exact_certificate_rejects_exchanging_formed_and_broken_bonds(
     identity = {0: 1, 1: 2, 2: 3, 3: 4}
     rotated = {0: 3, 1: 4, 2: 1, 3: 2}
     assert _graph_certificate(params, identity) != _graph_certificate(params, rotated)
-    assert _score(params, canon_atom_num(graph)) == _exhaustive_score(params)
+    expected = _exhaustive_score(params)
+    for prune in (False, True):
+        assert (
+            _score(params, canon_atom_num(graph, prune_automorphisms=prune)) == expected
+        )
 
 
 @pytest.mark.parametrize("kind", ["atom", "bond"])
@@ -718,3 +772,12 @@ def test_canonical_stereo_preserves_undefined_attachments_and_lone_pairs():
         left.canonical_form() == Tetrahedral((0, 5, -4, 6, None), -1).canonical_form()
     )
     assert left.canonical_form() != left.invert().canonical_form()
+
+
+def test_pruning_preserves_disconnected_ethanes():
+    graph = StereoMolGraph.from_rdmol(Chem.AddHs(Chem.MolFromSmiles("CC.CC")))
+    params = _initialize(graph)
+    result = canon_atom_num(graph, prune_automorphisms=True)
+    shuffled = _shuffled(graph, Random(19))
+    shuffled_result = canon_atom_num(shuffled, prune_automorphisms=True)
+    assert _score(params, result) == _score(_initialize(shuffled), shuffled_result)

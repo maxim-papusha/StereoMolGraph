@@ -1,6 +1,7 @@
-"""Frontier canonization with lexicographic prefix pruning.
+"""Frontier canonization with lexicographic and automorphism pruning.
 
-The label sequence plays the role of McKay's path indicator (Section 2.26).
+The label sequence plays the role of McKay's path indicator (Section 2.26),
+and equal numbered-graph certificates reveal automorphisms (Section 2.21):
 https://users.cecs.anu.edu.au/~bdm/papers/pgi.pdf
 
 This is a specialized frontier search: colors are refined once initially,
@@ -20,6 +21,7 @@ from stereomolgraph import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.algorithms._automorphism import stabilizer_orbit
 from stereomolgraph.algorithms.circular import (
     color_refine_crg,
     color_refine_mg,
@@ -72,14 +74,21 @@ class _CanonState:
     frontier: set[AtomId] = field(default_factory=set)
 
     queue: list[set[AtomId]] = field(default_factory=list)
+    explored: list[set[AtomId]] = field(default_factory=list)
 
     best_certificate: _Certificate = ()
+    automorphisms: list[dict[AtomId, AtomId]] = field(default_factory=list)
+    prune_automorphisms: bool = False
 
 
 # Canonization entry point and search.
 
 
-def canon_atom_num(g: MolGraph) -> Mapping[AtomId, int]:
+def canon_atom_num(
+    g: MolGraph,
+    *,
+    prune_automorphisms: bool = False,
+) -> Mapping[AtomId, int]:
     """Assign canonical numbers from 1 in a single search of the whole graph.
 
     For reaction graphs, number all atoms incident to formed or broken bonds
@@ -93,10 +102,14 @@ def canon_atom_num(g: MolGraph) -> Mapping[AtomId, int]:
     Discard branches with worse label prefixes. Break ties between complete
     numberings by comparing their exact graph certificates.
 
+    Set prune_automorphisms=True to skip equivalent branches using symmetries
+    learned from equal certificates. Symmetric atoms may exchange numbers
+    without changing the numbered graph.
+
     Uses atom types, connectivity, stored stereo, and reaction bond/stereo changes.
     Other atom/bond attributes are not encoded.
     """
-    return _search(_initialize(g)).best_mapping
+    return _search(_initialize(g), prune_automorphisms=prune_automorphisms).best_mapping
 
 
 def _initialize(g: MolGraph) -> _Parameters:
@@ -166,16 +179,26 @@ def _initialize(g: MolGraph) -> _Parameters:
     )
 
 
-def _search(params: _Parameters) -> _CanonState:
+def _search(
+    params: _Parameters,
+    *,
+    prune_automorphisms: bool = False,
+) -> _CanonState:
     """Search for the smallest numbering under fixed graph parameters."""
 
-    state = _CanonState()
+    state = _CanonState(
+        prune_automorphisms=prune_automorphisms,
+    )
     _update_queue(params, state)
 
     while state.queue:
+        if state.prune_automorphisms:
+            _prune_orbits(state)
         # Extend the current numbering.
         if state.queue[-1]:
             next_atom = state.queue[-1].pop()
+            if state.prune_automorphisms:
+                state.explored[-1].add(next_atom)
 
             state.current_mapping[next_atom] = len(state.current_mapping) + 1
 
@@ -187,6 +210,8 @@ def _search(params: _Parameters) -> _CanonState:
         # Backtrack once this level is exhausted.
         else:
             state.queue.pop()
+            if state.prune_automorphisms:
+                state.explored.pop()
             state.current_labels.pop()
             if state.queue:
                 atom_id, _ = state.current_mapping.popitem()
@@ -239,6 +264,8 @@ def _update_queue(params: _Parameters, state: _CanonState) -> None:
             }
 
     state.queue.append(atoms)
+    if state.prune_automorphisms:
+        state.explored.append(set())
     state.current_labels.append(best_step_label)
 
     if not atoms and len(params.nbrhds) == len(state.current_mapping):
@@ -246,8 +273,10 @@ def _update_queue(params: _Parameters, state: _CanonState) -> None:
 
 
 def _record_leaf(params: _Parameters, state: _CanonState) -> None:
-    """Keep the best complete numbering under the traversal and certificate order."""
+    """Keep the best complete numbering and record any symmetry it reveals."""
     certificate = _graph_certificate(params, state.current_mapping)
+    if state.prune_automorphisms:
+        _record_automorphism(state, certificate)
 
     # Exact certificates break any ties left by the hashed traversal labels.
     if not state.best_labels or (state.current_labels, certificate) < (
@@ -410,7 +439,7 @@ def _stereo_record(
     )
 
 
-# Prefix pruning.
+# Pruning: prefix bounds and proven automorphisms.
 
 
 def _can_improve_prefix(state: _CanonState, next_label: _Label) -> bool:
@@ -421,3 +450,32 @@ def _can_improve_prefix(state: _CanonState, next_label: _Label) -> bool:
     """
     labels = state.current_labels + [next_label]
     return not state.best_labels or labels <= state.best_labels[: len(labels)]
+
+
+def _record_automorphism(state: _CanonState, certificate: _Certificate) -> None:
+    """Learn a graph symmetry from equal certificates of complete numberings."""
+    if certificate == state.best_certificate:
+        inverse = {number: atom for atom, number in state.current_mapping.items()}
+        # Equal exact certificates prove that the two numberings differ by an
+        # automorphism: current_mapping^-1 composed with best_mapping.
+        permutation = {
+            atom: inverse[number] for atom, number in state.best_mapping.items()
+        }
+        if any(a != b for a, b in permutation.items()) and (
+            permutation not in state.automorphisms
+        ):
+            state.automorphisms.append(permutation)
+
+
+def _prune_orbits(state: _CanonState) -> None:
+    """Discard siblings equivalent to an explored sibling under proven symmetry.
+
+    Only generators fixing the numbered prefix pointwise may be used. They
+    generate a subgroup of its stabilizer, so missed symmetries cost time only.
+    Recompute after each child because that subtree may reveal new generators.
+    """
+    if not state.automorphisms or not state.explored[-1]:
+        return
+    state.queue[-1] -= stabilizer_orbit(
+        state.explored[-1], state.automorphisms, state.current_mapping
+    )
