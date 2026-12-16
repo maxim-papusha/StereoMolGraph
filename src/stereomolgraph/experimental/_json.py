@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from stereomolgraph import (
@@ -9,6 +10,7 @@ from stereomolgraph import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.graphs.crg import Change
 from stereomolgraph.periodic_table import SYMBOLS
 from stereomolgraph.stereodescriptors import (
     AtropBond,
@@ -19,6 +21,7 @@ from stereomolgraph.stereodescriptors import (
     RigidBond23,
     RigidBond33,
     SquarePlanar,
+    Stereo,
     Tetrahedral,
     TrigonalBipyramidal,
 )
@@ -40,11 +43,28 @@ STEREO_CLASSES: dict[str, type] = {
 }
 
 
+def _stereo_payload(stereo: Stereo) -> dict[str, Any]:
+    """Normalize equivalent ligand orders without changing the JSON schema."""
+    form = stereo.canonical_form()
+    # Undefined parity sorts after defined values internally but stays null in JSON.
+    parity = None if stereo.parity is None else form[0]
+    return {type(stereo).__name__: (form[1:], parity)}
+
+
+def _change_payload(changes: Mapping[Change, Stereo | None]) -> dict[str, Any]:
+    return {
+        change.name: _stereo_payload(stereo)
+        for change in (Change.BROKEN, Change.FLEETING, Change.FORMED)
+        if (stereo := changes.get(change)) is not None
+    }
+
+
 class JSONHandler:
     """Serialize and deserialize StereoMolGraph-related graphs to JSON."""
 
     @staticmethod
     def as_dict(graph: MolGraph) -> dict[str, Any]:
+        """Order atoms, bonds and stereo sites numerically, preserving atom IDs."""
         graph_type = type(graph).__name__
 
         atoms_dict = sorted(
@@ -60,70 +80,51 @@ class JSONHandler:
         if isinstance(graph, CondensedReactionGraph):
             formed_bonds = graph.get_formed_bonds()
             broken_bonds = graph.get_broken_bonds()
+            fleeting_bonds = graph.get_fleeting_bonds()
+            formed_or_broken_bonds = formed_bonds | broken_bonds
 
+            # Keep fleeting bonds here so older readers still see their topology.
             bonds_dict = sorted(
                 sorted(bond)
                 for bond in graph.bonds
-                if bond not in formed_bonds | broken_bonds
+                if bond not in formed_or_broken_bonds
             )
             data["Bonds"] = bonds_dict
             data["Formed Bonds"] = sorted(tuple(sorted(bond)) for bond in formed_bonds)
             data["Broken Bonds"] = sorted(tuple(sorted(bond)) for bond in broken_bonds)
+            if fleeting_bonds:
+                data["Fleeting Bonds"] = sorted(sorted(bond) for bond in fleeting_bonds)
         else:
             bonds_dict = sorted(tuple(sorted(bond)) for bond in graph.bonds)
             data["Bonds"] = bonds_dict
 
         if isinstance(graph, StereoMolGraph):
-            atom_stereos: dict[Any, Any] = {}
-            bond_stereos: dict[Any, Any] = {}
-
-            for atom, stereo in graph.atom_stereo.items():
-                atom_stereos[atom] = {
-                    stereo.__class__.__name__: (stereo.atoms, stereo.parity)
+            if graph.atom_stereo:
+                data["Atom Stereo"] = {
+                    atom: _stereo_payload(stereo)
+                    for atom, stereo in sorted(graph.atom_stereo.items())
                 }
-            if atom_stereos:
-                data["Atom Stereo"] = atom_stereos
-
-            for bond_fset, stereo in graph.bond_stereo.items():
-                bond_key = json.dumps(sorted(bond_fset))
-                bond_stereos[bond_key] = {
-                    stereo.__class__.__name__: (stereo.atoms, stereo.parity)
+            if graph.bond_stereo:
+                # Sort endpoints numerically before encoding the legacy string keys.
+                data["Bond Stereo"] = {
+                    json.dumps(sorted(bond)): _stereo_payload(graph.bond_stereo[bond])
+                    for bond in sorted(graph.bond_stereo, key=sorted)
                 }
-            if bond_stereos:
-                data["Bond Stereo"] = bond_stereos
 
         if isinstance(graph, StereoCondensedReactionGraph):
-            atom_changes: dict[Any, Any] = {}
-
-            for atom, change_dict in graph.atom_stereo_changes.items():
-                atom_change_dict: dict[str, Any] = {}
-                for change, stereo in change_dict.items():
-                    if stereo is not None:
-                        atom_change_dict[change.name] = {
-                            stereo.__class__.__name__: (
-                                stereo.atoms,
-                                stereo.parity,
-                            )
-                        }
-                if atom_change_dict:
-                    atom_changes[atom] = atom_change_dict
+            atom_changes = {
+                atom: payload
+                for atom, changes in sorted(graph.atom_stereo_changes.items())
+                if (payload := _change_payload(changes))
+            }
             if atom_changes:
                 data["Atom Stereo Changes"] = atom_changes
 
-            bond_changes: dict[Any, Any] = {}
-            for bond_fset, change_dict in graph.bond_stereo_changes.items():
-                bond_key = json.dumps(sorted(bond_fset))
-                bond_change_dict: dict[str, Any] = {}
-                for change, stereo in change_dict.items():
-                    if stereo is not None:
-                        bond_change_dict[change.name] = {
-                            stereo.__class__.__name__: (
-                                stereo.atoms,
-                                stereo.parity,
-                            )
-                        }
-                if bond_change_dict:
-                    bond_changes[bond_key] = bond_change_dict
+            bond_changes = {
+                json.dumps(sorted(bond)): payload
+                for bond in sorted(graph.bond_stereo_changes, key=sorted)
+                if (payload := _change_payload(graph.bond_stereo_changes[bond]))
+            }
             if bond_changes:
                 data["Bond Stereo Changes"] = bond_changes
 
@@ -131,6 +132,18 @@ class JSONHandler:
 
     @classmethod
     def json_serialize(cls, graph: MolGraph) -> str:
+        """Serialize using the graph's current atom IDs.
+
+        For canonical JSON, first apply the canonical numbering to a copy::
+
+            from stereomolgraph.algorithms.canon import canon_atom_num
+
+            numbered = graph.relabel_atoms(dict(canon_atom_num(graph)))
+            payload = JSONHandler.json_serialize(numbered)
+
+        Equivalent stereo descriptors serialize identically. Reading a payload
+        preserves the configuration but may change ligand order and parity sign.
+        """
         return json.dumps(cls.as_dict(graph))
 
     @staticmethod
@@ -165,6 +178,8 @@ class JSONHandler:
                 graph.add_formed_bond(*map(int, bond_entry))
             for bond_entry in graph_payload.get("Broken Bonds", []):
                 graph.add_broken_bond(*map(int, bond_entry))
+            for bond_entry in graph_payload.get("Fleeting Bonds", []):
+                graph.add_fleeting_bond(*map(int, bond_entry))
 
         if isinstance(graph, StereoMolGraph):
             for entry in graph_payload.get("Atom Stereo", {}).values():
