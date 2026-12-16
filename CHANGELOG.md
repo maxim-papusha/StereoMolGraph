@@ -5,6 +5,7 @@
 
 - Serialize canonically numbered graphs deterministically with `JSONHandler`.
   Group bond and stereo changes by reaction stage and read older JSON files.
+- Add opt-in automorphism pruning for canonical numbering.
 - Add `canon_atom_num()` for canonical numbering of molecules and reactions.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
