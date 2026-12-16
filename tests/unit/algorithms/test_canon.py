@@ -333,7 +333,8 @@ def test_disconnected_lone_pair_stereo_is_preserved():
 
 
 def test_disconnected_enantiomers_and_repeated_components_survive_shuffle():
-    smiles = "F[C@](Cl)(Br)I.F[C@@](Cl)(Br)I.CC.CC.[He]"
+    # Repeated methanol keeps the unpruned search small with explicit H atoms.
+    smiles = "F[C@](Cl)(Br)I.F[C@@](Cl)(Br)I.CO.CO.[He]"
     graph = StereoMolGraph.from_rdmol(Chem.AddHs(Chem.MolFromSmiles(smiles)))
     expected = _graph_certificate(_initialize(graph), canon_atom_num(graph))
     rng = Random(19)
