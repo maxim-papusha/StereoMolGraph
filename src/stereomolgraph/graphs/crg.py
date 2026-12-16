@@ -63,6 +63,8 @@ class CondensedReactionGraph(MolGraph):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, self.__class__):
             return NotImplemented
+        if not self or not other:
+            return type(self) is type(other) and len(self) == len(other)
 
         o_color_array = other._get_colors()
         s_color_array = self._get_colors()

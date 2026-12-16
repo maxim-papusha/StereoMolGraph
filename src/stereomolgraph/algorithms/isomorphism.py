@@ -9,8 +9,8 @@ import numpy as np
 from stereomolgraph.algorithms.circular import label_hash
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
-    from typing import TypeVar
+    from collections.abc import Callable, Collection, Hashable, Iterable, Iterator
+    from typing import Any, TypeVar
 
     import numpy as np
 
@@ -160,8 +160,8 @@ def _sanity_check_and_init(
     if stereo_change and not stereo:
         raise ValueError("Stereo change is only available for stereo graphs.")
 
-    g1_nbrhd = {a: g1.neighbors[a] for a in g1.atoms}
-    g2_nbrhd = {a: g2.neighbors[a] for a in g2.atoms}
+    g1_nbrhd = g1.neighbors
+    g2_nbrhd = g2.neighbors
 
     if not subgraph:
         if len(g1_nbrhd) != len(g2_nbrhd):
@@ -285,6 +285,34 @@ def _wrap_all(
     return wrapper
 
 
+def _selected_attributes(
+    items: Mapping[KT, dict[str, Any]], names: Collection[str], *required: str
+) -> dict[KT, dict[str, Any]]:
+    """Keep only atoms or bonds with at least one requested attribute."""
+    keys = {names} if isinstance(names, str) else set(names)
+    keys.update(required)
+    if not keys:
+        return {}
+    return {
+        key: {name: attrs[name] for name in selected}
+        for key, attrs in items.items()
+        if (selected := keys.intersection(attrs))
+    }
+
+
+def _attributes_equal(
+    left: dict[str, Any] | None, right: dict[str, Any] | None
+) -> bool:
+    if left is None or right is None:
+        return left is right
+    return left.keys() == right.keys() and all(
+        np.array_equal(value, right[name])
+        if isinstance(value, np.ndarray) or isinstance(right[name], np.ndarray)
+        else value == right[name]
+        for name, value in left.items()
+    )
+
+
 def vf2pp_all_isomorphisms(
     g1: MolGraph
     | StereoMolGraph
@@ -302,13 +330,22 @@ def vf2pp_all_isomorphisms(
     stereo: bool = False,
     stereo_change: bool = False,
     subgraph: bool = False,
+    *,
+    atom_attributes: Collection[str] = (),
+    bond_attributes: Collection[str] = (),
 ) -> Iterator[dict[AtomId, AtomId]]:
     r"""Find all isomorphisms between two graphs :cite:`papusha2026stereomolgraph`.
 
+    Mapped bonds must agree on their reaction labels, even with custom atom
+    labels or stereo checks disabled. Other attributes are opt-in. Pass a name
+    or several names to compare both their presence and their values. NumPy
+    arrays must have the same shape and elements.
+
     :param g1: First graph
     :param g2: Second graph
-    :param atom_labels: Optional precomputed graph-ordered atom-label arrays for both
-                        graphs, if none defaults to color refinement.
+    :param atom_labels: Graph-ordered label arrays to use in place of atom types.
+    :param atom_attributes: Additional atom attributes to match, e.g. ``"charge"``.
+    :param bond_attributes: Additional bond attributes to match, e.g. ``"bond_order"``.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
@@ -342,9 +379,31 @@ def vf2pp_all_isomorphisms(
     else:
         return  # if no isomorphisms return like an empty generator
 
-    # setup helper function based on input parameters
+    if not g1:
+        yield {}
+        return
+
+    atoms1 = _selected_attributes(g1.atoms_with_attributes, atom_attributes)
+    atoms2 = _selected_attributes(g2.atoms_with_attributes, atom_attributes)
+    bonds1 = _selected_attributes(g1.bonds_with_attributes, bond_attributes, "reaction")
+    bonds2 = _selected_attributes(g2.bonds_with_attributes, bond_attributes, "reaction")
+
+    def attributes_match(
+        u: AtomId, v: AtomId, state: _State, params: _Parameters
+    ) -> bool:
+        if not _attributes_equal(atoms1.get(u), atoms2.get(v)):
+            return False
+        for n in params.g1_nbrhd[u]:
+            if n in state.mapping:
+                bond1 = frozenset((u, n))
+                bond2 = frozenset((v, state.mapping[n]))
+                if not _attributes_equal(bonds1.get(bond1), bonds2.get(bond2)):
+                    return False
+        return True
 
     feasibility_funcs: list[Callable[[AtomId, AtomId, _State, _Parameters], bool]] = []
+    if atoms1 or atoms2 or bonds1 or bonds2:
+        feasibility_funcs.append(attributes_match)
     if subgraph:
         feasibility_funcs.append(_subgraph_feasibility)
         if stereo:

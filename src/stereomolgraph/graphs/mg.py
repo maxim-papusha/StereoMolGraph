@@ -104,6 +104,8 @@ class MolGraph:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, self.__class__):
             return NotImplemented
+        if not self or not other:
+            return type(self) is type(other) and len(self) == len(other)
 
         o_color_array = other._get_colors()
         s_color_array = self._get_colors()
@@ -544,12 +546,14 @@ class MolGraph:
         }
         if copy is True:
             new_graph = self.__class__()
+            atom_attrs = deepcopy(atom_attrs)
+            bond_attrs = deepcopy(bond_attrs)
         elif copy is False:
             self._check_mutable()
             new_graph = self
 
         new_graph._atom_attrs = atom_attrs
-        new_graph._neighbors = neighbors
+        new_graph._neighbors = defaultdict(set, neighbors)
         new_graph._bond_attrs = bond_attrs
         return new_graph
 

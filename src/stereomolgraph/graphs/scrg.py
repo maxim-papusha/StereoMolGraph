@@ -6,6 +6,7 @@ from copy import deepcopy
 from types import MappingProxyType
 from typing import Generic, Optional
 
+import numpy as np
 from typing_extensions import Self, TypeVar, override
 
 from stereomolgraph.algorithms.circular import (
@@ -75,6 +76,8 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, self.__class__):
             return NotImplemented
+        if not self or not other:
+            return type(self) is type(other) and len(self) == len(other)
 
         o_color_array = other._get_colors()
         s_color_array = self._get_colors()
