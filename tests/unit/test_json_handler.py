@@ -9,6 +9,7 @@ from stereomolgraph import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.algorithms.canon import canon_atom_num
 from stereomolgraph.coords import Geometry
 from stereomolgraph.experimental import JSONHandler
 from stereomolgraph.graphs.crg import Change
@@ -75,6 +76,161 @@ def sample_scrg(data_path: Path) -> StereoCondensedReactionGraph:
         product,
         transition_state,
     )
+
+
+def test_legacy_signed_stereo_and_lone_pair_roundtrip():
+    legacy = """{"StereoMolGraph": {
+        "Atoms": [[7, "F"], [2, "N"], [-1, "Cl"], [5, "Br"]],
+        "Bonds": [[7, 2], [2, 5], [2, -1]],
+        "Atom Stereo": {"2": {"Tetrahedral": [[2, 7, -1, 5, null], -1]}}
+    }}"""
+    graph = JSONHandler.json_deserialize(legacy)
+    original = graph.get_atom_stereo(2)
+    assert original.atoms == (2, 7, -1, 5, None)
+    assert original.parity == -1
+    serialized = JSONHandler.json_serialize(graph)
+    equivalent = graph.copy()
+    equivalent.set_atom_stereo(Tetrahedral((2, -1, 7, 5, None), 1))
+    assert JSONHandler.json_serialize(equivalent) == serialized
+    equivalent.set_atom_stereo(Tetrahedral((2, -1, 7, 5, None), -1))
+    assert JSONHandler.json_serialize(equivalent) != serialized
+    restored = JSONHandler.json_deserialize(serialized)
+    assert restored.get_atom_stereo(2) == original
+    assert JSONHandler.json_serialize(restored) == serialized
+    assert original.atoms == (2, 7, -1, 5, None)
+    assert original.parity == -1
+
+
+def test_numeric_site_order_and_stereo_change_order():
+    graph = StereoCondensedReactionGraph()
+    for start in (10, 2):
+        for atom in reversed(range(start, start + 7)):
+            graph.add_atom(atom, "C")
+        a, b, c, d, e, f, g = range(start, start + 7)
+        for i, j in ((a, b), (a, c), (a, d), (d, e), (e, f), (f, g)):
+            graph.add_bond(j, i)
+        center = Tetrahedral((a, b, c, d, None), -1)
+        bond = PlanarBond((d, None, e, f, g, None), None)
+        graph.set_atom_stereo(center)
+        graph.set_bond_stereo(bond)
+        graph.set_atom_stereo_change(
+            broken=center, fleeting=center, formed=center.invert()
+        )
+        graph.set_bond_stereo_change(broken=bond, fleeting=bond, formed=bond)
+
+    serialized = JSONHandler.json_serialize(graph)
+    data = json.loads(serialized)["StereoCondensedReactionGraph"]
+    assert data["Atoms"] == sorted(data["Atoms"])
+    assert data["Bonds"] == sorted(sorted(bond) for bond in graph.bonds)
+    assert list(data["Changes"]) == ["BROKEN", "FLEETING", "FORMED"]
+    for section in (data, *data["Changes"].values()):
+        assert list(section["Atom Stereo"]) == ["2", "10"]
+        assert list(section["Bond Stereo"]) == ["[6, 7]", "[14, 15]"]
+    assert data["Bond Stereo"]["[6, 7]"]["PlanarBond"][1] is None
+    restored = JSONHandler.json_deserialize(serialized)
+    assert restored.bond_stereo == graph.bond_stereo
+    assert restored.atom_stereo_changes == graph.atom_stereo_changes
+    assert restored.bond_stereo_changes == graph.bond_stereo_changes
+    assert JSONHandler.json_serialize(restored) == serialized
+
+
+def test_changed_bonds_are_sorted_within_each_stage_and_written_once():
+    graph = CondensedReactionGraph()
+    for atom in (10, 4, 3, 2):
+        graph.add_atom(atom, "C")
+    graph.add_bond(4, 2)
+    graph.add_fleeting_bond(10, 3)
+    graph.add_fleeting_bond(10, 2)
+    graph.add_formed_bond(4, 3)
+    graph.add_broken_bond(10, 4)
+
+    serialized = JSONHandler.json_serialize(graph)
+    data = json.loads(serialized)["CondensedReactionGraph"]
+    assert list(data) == ["Atoms", "Bonds", "Changes"]
+    assert data["Bonds"] == [[2, 4]]
+    assert data["Changes"] == {
+        "BROKEN": {"Bonds": [[4, 10]]},
+        "FLEETING": {"Bonds": [[2, 10], [3, 10]]},
+        "FORMED": {"Bonds": [[3, 4]]},
+    }
+    restored = JSONHandler.json_deserialize(serialized)
+    assert restored.bonds_with_attributes == graph.bonds_with_attributes
+    assert JSONHandler.json_serialize(restored) == serialized
+
+
+@pytest.mark.parametrize("explicit_fleeting", [False, True])
+def test_legacy_reaction_converts_to_stage_sections(explicit_fleeting):
+    legacy = {
+        "Atoms": [[i, "C"] for i in range(1, 7)],
+        "Bonds": [[1, 2], [2, 3], [3, 4]],
+        "Broken Bonds": [[1, 5]],
+        "Formed Bonds": [[1, 6]],
+        "Atom Stereo Changes": {
+            "1": {
+                "FORMED": {"Tetrahedral": [[1, 2, 4, 6, None], 1]},
+                "BROKEN": {"Tetrahedral": [[1, 2, 4, 5, None], -1]},
+            }
+        },
+        "Bond Stereo Changes": {
+            "[2, 3]": {"FLEETING": {"PlanarBond": [[1, None, 2, 3, 4, None], 0]}}
+        },
+    }
+    if explicit_fleeting:
+        legacy["Fleeting Bonds"] = [[2, 3]]
+    graph = JSONHandler.json_deserialize(
+        json.dumps({"StereoCondensedReactionGraph": legacy}), freeze=False
+    )
+    serialized = JSONHandler.json_serialize(graph)
+    data = json.loads(serialized)["StereoCondensedReactionGraph"]
+    assert list(data) == ["Atoms", "Bonds", "Changes"]
+    broken, fleeting, formed = data["Changes"].values()
+    assert broken["Bonds"] == [[1, 5]]
+    assert formed["Bonds"] == [[1, 6]]
+    assert list(broken["Atom Stereo"]) == list(formed["Atom Stereo"]) == ["1"]
+    assert (
+        fleeting["Bond Stereo"]["[2, 3]"]
+        == legacy["Bond Stereo Changes"]["[2, 3]"]["FLEETING"]
+    )
+    if explicit_fleeting:
+        assert fleeting["Bonds"] == [[2, 3]]
+        assert [2, 3] not in data["Bonds"]
+    else:
+        assert "Bonds" not in fleeting
+        assert [2, 3] in data["Bonds"]
+
+    restored = JSONHandler.json_deserialize(serialized)
+    assert restored.bonds_with_attributes == graph.bonds_with_attributes
+    assert restored.atom_stereo_changes == graph.atom_stereo_changes
+    assert restored.bond_stereo_changes == graph.bond_stereo_changes
+    assert JSONHandler.json_serialize(restored) == serialized
+
+
+def test_reaction_stage_stereo_groups_by_bond_endpoints():
+    graph = StereoCondensedReactionGraph()
+    for atom in range(4):
+        graph.add_atom(atom, "C")
+    graph.add_bond(1, 2)
+    stereo = PlanarBond((0, None, 1, 2, 3, None), 0)
+    graph.set_bond_stereo_change(broken=stereo, formed=stereo)
+    payload = JSONHandler.as_dict(graph)
+    stages = payload["StereoCondensedReactionGraph"]["Changes"]
+    forms = stages["FORMED"]["Bond Stereo"]
+    forms["[1,2]"] = forms.pop("[1, 2]")
+    restored = JSONHandler.json_deserialize(json.dumps(payload))
+    assert restored.get_bond_stereo_change((1, 2)) == {
+        Change.BROKEN: stereo,
+        Change.FORMED: stereo,
+    }
+
+
+def test_canonical_json_after_relabeling_isolated_atom():
+    graph = MolGraph()
+    graph.add_atom(3, "S")
+    graph = graph.relabel_atoms({3: 8})
+    numbered = graph.relabel_atoms(dict(canon_atom_num(graph)))
+    assert JSONHandler.as_dict(numbered) == {
+        "MolGraph": {"Atoms": [(1, "S")], "Bonds": []}
+    }
 
 
 def test_json_roundtrip_molgraph(sample_molgraph: MolGraph) -> None:
