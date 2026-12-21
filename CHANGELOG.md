@@ -10,6 +10,7 @@
 - added Symmetry numbers of graphs
 - Add per-radius atom-set deduplication to 1-WL and stereo circular fingerprints.
   Keep the minimum identifier, keep distinct identifiers, or hash their multiset.
+- Add optional ECFP-style bond-set deduplication across radii to both fingerprints.
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
   graphs containing bonded atoms without defined atom stereo.

@@ -52,14 +52,19 @@ def test_refinement_keeps_bond_stereo_when_all_atom_colors_are_distinct():
     assert color_refine_hash_smg(left) != color_refine_hash_smg(right)
 
 
-def test_ring_aggregates_different_roots_of_the_same_atom_set():
-    graph = MolGraph()
+@pytest.fixture
+def three_membered_ring():
+    graph = StereoMolGraph()
     for atom, element in [(42, "C"), (17, "O"), (12, "C")]:
         graph.add_atom(atom, element)
     graph.add_bond(42, 17)
     graph.add_bond(17, 12)
     graph.add_bond(12, 42)
+    return graph
 
+
+def test_ring_aggregates_different_roots_of_the_same_atom_set(three_membered_ring):
+    graph = three_membered_ring
     raw = circular_fingerprint(graph, radius=1, n_bits=0, accumulate=False)
     result = circular_fingerprint(graph, radius=1, n_bits=0, deduplicate_atom_sets=True)
     np.testing.assert_array_equal(result, [6, 8, 6, raw.min()])
@@ -105,7 +110,7 @@ def test_stereo_keeps_distinct_occurrences_at_each_radius(mode):
     assert circular_stereo_fingerprint(graph, radius=2).sum() == 8
 
 
-def test_hydrogens_contribute_to_atom_sets_even_when_excluded_as_centers():
+def test_hydrogens_contribute_to_environments_even_when_excluded_as_centers():
     graph = StereoMolGraph()
     for atom, element in enumerate("HCC"):
         graph.add_atom(atom, element)
@@ -121,3 +126,38 @@ def test_hydrogens_contribute_to_atom_sets_even_when_excluded_as_centers():
     )
     result = circular_stereo_fingerprint(graph, radius=2, **options)
     np.testing.assert_array_equal(result, [raw[1:].min()])
+
+    # The middle carbon already covered both bonds at radius one.
+    options = dict(n_bits=0, accumulate=False, deduplicate_bond_sets=True)
+    assert circular_stereo_fingerprint(graph, radius=1, **options).size == 2
+    assert circular_stereo_fingerprint(graph, radius=2, **options).size == 0
+
+
+def test_stereo_bond_sets_keep_each_ring_path_at_its_first_radius(three_membered_ring):
+    def layer(radius, **options):
+        return circular_stereo_fingerprint(
+            three_membered_ring, radius=radius, n_bits=None, accumulate=False, **options
+        )
+
+    # All centers cover the same atoms at radius one, but different bond pairs.
+    assert layer(1, deduplicate_atom_sets=True).size == 1
+    np.testing.assert_array_equal(layer(1, deduplicate_bond_sets=True), layer(1))
+    # The entire ring first appears at radius two.
+    np.testing.assert_array_equal(
+        layer(2, deduplicate_bond_sets=True), [layer(2).min()]
+    )
+    assert layer(3, deduplicate_bond_sets=True).size == 0
+    with pytest.raises(ValueError, match="deduplicate"):
+        layer(1, deduplicate_atom_sets=True, deduplicate_bond_sets=True)
+
+
+def test_bond_sets_keep_separate_occurrences_and_radius_zero():
+    graph = MolGraph()
+    for atom, element in enumerate("COCOF"):
+        graph.add_atom(atom, element)
+    graph.add_bond(0, 1)
+    graph.add_bond(2, 3)
+
+    # Each C-O bond contributes once. The isolated F contributes only at zero.
+    counts = circular_fingerprint(graph, radius=3, n_bits=1, deduplicate_bond_sets=True)
+    assert counts.tolist() == [5 + 2]
