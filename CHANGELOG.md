@@ -10,6 +10,8 @@
 - added Symmetry numbers of graphs
 - Add optional ECFP-style duplicate structure removal by bond set across radii
   to 1-WL and stereo circular fingerprints.
+- Exclude unrefined labels of isolated atoms from folded and unfolded stereo
+  fingerprints, including when duplicate removal is disabled.
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
   graphs containing bonded atoms without defined atom stereo.

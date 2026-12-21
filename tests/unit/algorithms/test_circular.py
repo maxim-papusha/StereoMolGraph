@@ -87,6 +87,27 @@ def test_hydrogens_contribute_to_bond_sets_even_when_excluded_as_centers():
     assert circular_stereo_fingerprint(graph, radius=2, **options).size == 0
 
 
+def test_stereo_folding_skips_initial_atom_labels():
+    graph = StereoMolGraph()
+    for atom, element in [(12, "C"), (7, "O"), (42, "F")]:
+        graph.add_atom(atom, element)
+    graph.add_bond(12, 7)
+
+    # Only C and O refine. The isolated F keeps its initial label at every radius.
+    gen = circular_stereo_generator(graph)
+    next(gen)
+    refined = np.concatenate([next(gen)[:2].copy() for _ in range(2)])
+    expected = np.bincount(refined % 37, minlength=37)
+    fp = circular_stereo_fingerprint
+    assert not fp(graph, radius=0, n_bits=37).any()
+    np.testing.assert_array_equal(fp(graph, radius=2, n_bits=None), refined)
+    np.testing.assert_array_equal(fp(graph, radius=2, n_bits=37), expected)
+    np.testing.assert_array_equal(
+        fp(graph, radius=2, n_bits=37, count=False), expected > 0
+    )
+    assert fp(graph, radius=2, n_bits=1, deduplicate_bond_sets=True).tolist() == [1]
+
+
 def test_bond_sets_keep_separate_occurrences_and_radius_zero():
     graph = MolGraph()
     for atom, element in enumerate("COCOF"):

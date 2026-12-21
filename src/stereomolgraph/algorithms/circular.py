@@ -674,11 +674,13 @@ def _circular_fingerprint(
     if n_bits is not None and n_bits < 0:
         raise ValueError("n_bits must be nonnegative or None")
 
-    centers = (
-        np.arange(graph.n_atoms)
-        if include_hydrogens
-        else np.flatnonzero(np.asarray(graph.atom_types) != 1)
-    )
+    # Isolated atoms retain their initial label at every refinement step.
+    centers = [
+        index
+        for index, (atom, element) in enumerate(zip(graph.atoms, graph.atom_types))
+        if (include_hydrogens or element != 1)
+        and (include_radius_zero or graph.bonded_to(atom))
+    ]
     if deduplicate_bond_sets:
         neighbors = graph.neighbors
         atoms = tuple(graph.atoms)
@@ -688,9 +690,11 @@ def _circular_fingerprint(
 
     layers = []
     for r, colors in zip(range(radius + 1), gen):
+        if r == 0 and not include_radius_zero:
+            continue
         keep = accumulate or r == radius
         if not deduplicate_bond_sets or r == 0:
-            if keep and (r > 0 or include_radius_zero):
+            if keep:
                 layers.append(colors[centers])
             continue
 
@@ -780,7 +784,9 @@ def circular_stereo_fingerprint(
 
     Options follow :func:`circular_fingerprint`. Set ``deduplicate_bond_sets=True``
     to apply ECFP-style duplicate structure removal across radii before folding.
-    Radius zero returns no identifiers or an all-zero folded vector.
+    Initial atom labels seed refinement but are excluded from both unfolded
+    and modulo-folded fingerprints. Isolated atoms never refine and contribute
+    no identifiers. Radius zero returns an empty array or an all-zero vector.
     """
     return _circular_fingerprint(
         graph,
