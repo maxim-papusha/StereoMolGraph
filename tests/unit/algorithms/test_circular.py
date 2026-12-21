@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from rdkit import Chem
 
 from stereomolgraph.algorithms.circular import (
@@ -35,7 +36,7 @@ def test_first_radius_distinguishes_bond_types_with_the_same_permutations():
     assert before[1] != after[1]
 
 
-def test_ring_keeps_singletons_and_one_minimum_identifier():
+def test_ring_aggregates_different_roots_of_the_same_atom_set():
     graph = MolGraph()
     for atom, element in [(42, "C"), (17, "O"), (12, "C")]:
         graph.add_atom(atom, element)
@@ -47,8 +48,35 @@ def test_ring_keeps_singletons_and_one_minimum_identifier():
     result = circular_fingerprint(graph, radius=1, n_bits=0, deduplicate_atom_sets=True)
     np.testing.assert_array_equal(result, [6, 8, 6, raw.min()])
 
+    def layer(mode):
+        return circular_fingerprint(
+            graph, radius=1, n_bits=None, accumulate=False, deduplicate_atom_sets=mode
+        )
 
-def test_stereo_keeps_distinct_occurrences_at_each_radius():
+    np.testing.assert_array_equal(layer("min"), [raw.min()])
+    np.testing.assert_array_equal(np.sort(layer("unique")), np.unique(raw))
+    assert layer("multiset").size == 1
+    with pytest.raises(ValueError, match="deduplicate_atom_sets"):
+        layer("unknown")
+
+
+def test_multiset_preserves_stereo_when_the_smallest_identifier_is_shared():
+    # All three ring carbons cover the molecule. Only the CHBr color changes.
+    left = _stereo_graph("Br[C@H]1CC1(F)F")
+    right = _stereo_graph("Br[C@@H]1CC1(F)F")
+
+    def fingerprint(graph, mode):
+        ids = circular_stereo_fingerprint(
+            graph, radius=2, n_bits=None, deduplicate_atom_sets=mode
+        )
+        return sorted(ids)
+
+    assert fingerprint(left, True) == fingerprint(right, True)
+    assert fingerprint(left, "multiset") != fingerprint(right, "multiset")
+
+
+@pytest.mark.parametrize("mode", [True, "multiset"])
+def test_stereo_keeps_distinct_occurrences_at_each_radius(mode):
     graph = StereoMolGraph()
     for atom, element in enumerate("COCO"):
         graph.add_atom(atom, element)
@@ -56,7 +84,7 @@ def test_stereo_keeps_distinct_occurrences_at_each_radius():
     graph.add_bond(2, 3)
 
     # Two distinct C-O pairs each contribute once at radii one and two.
-    counts = circular_stereo_fingerprint(graph, radius=2, deduplicate_atom_sets=True)
+    counts = circular_stereo_fingerprint(graph, radius=2, deduplicate_atom_sets=mode)
     assert counts.sum() == 4
     assert circular_stereo_fingerprint(graph, radius=2).sum() == 8
 
