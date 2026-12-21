@@ -11,10 +11,8 @@
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
   graphs containing bonded atoms without defined atom stereo.
-- Preserve isotope mass numbers in molecular and reaction graphs and through
-  RDKit conversion. Isotopes contribute to graph equality, hashes and symmetry.
-- Preserve JSON-compatible atom and bond attributes in graph JSON and continue
-  to read older graph payloads.
+- Support isotopes in graph matching, fingerprints and RDKit conversion, and
+  preserve atom and bond attributes in JSON.
 
 ### Fixed
 

@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
+from stereomolgraph.algorithms._hashing import stable_hash
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
     from typing import Literal, TypeVar
@@ -29,10 +31,9 @@ def _numpy_int_tuple_hash(
     out: None | np.ndarray[tuple[Literal[1], ...], np.dtype[np.int64]] = None,
 ) -> np.ndarray:
     """
-    Mimics the python SipHash hashing function for tuples of integers
-    with numpy int64 arrays.
+    Combine integer tuples using fixed-width NumPy arithmetic.
 
-    def SipHash(arr_slice):
+    def tuple_hash(arr_slice):
         h = 0x345678
         mult = 1000003
         length = len(arr_slice)
@@ -81,34 +82,37 @@ def label_hash(
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     """Generate initial atom labels with isotope mass numbers by default.
 
-    The fast path encodes (atomic number Z, mass number A) as Z + (A << 8);
-    A=0 means unspecified isotope composition. An explicitly isotope-blind
-    label is available through ("atom_type",).
+    Pass ("atom_type",) for element-only labels. Custom attributes can use
+    JSON values, enums, NumPy scalars, bytes, or frozensets.
     """
     labels = frozenset(atom_labels)
     if labels == {"atom_type"}:
-        atom_hash = mg.atom_types
-    elif labels == {"atom_type", "isotope"}:
-        atom_hash = [
-            int(z) + (int(a) << 8)
-            for z, a in zip(mg.atom_types, mg.isotopes, strict=True)
-        ]
-    else:
-        atom_hash = [
-            hash(
-                frozenset(
+        return np.array(mg.atom_types, dtype=np.int64)
+    if labels == {"atom_type", "isotope"}:
+        # An odd stride above all atomic numbers also mixes masses into low bits.
+        return np.array(mg.atom_types, dtype=np.int64) + 127 * np.asarray(
+            mg.isotopes, dtype=np.int64
+        )
+
+    ordered_labels = sorted(labels)
+    return np.fromiter(
+        (
+            stable_hash(
+                [
                     (
                         attr,
                         mg.get_atom_isotope(atom)
                         if attr == "isotope"
                         else mg.get_atom_attribute(atom, attr),
                     )
-                    for attr in labels
-                )
+                    for attr in ordered_labels
+                ]
             )
             for atom in mg.atoms
-        ]
-    return np.array(atom_hash, dtype=np.int64)
+        ),
+        dtype=np.int64,
+        count=mg.n_atoms,
+    )
 
 
 def circular_generator(
@@ -127,7 +131,7 @@ def circular_generator(
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
 
-    atom_hash = label_hash(mg) if atom_labels is None else atom_labels
+    atom_hash = label_hash(mg) if atom_labels is None else atom_labels.copy()
     atom_hash_view = atom_hash.view()
     atom_hash_view.setflags(write=False)
     yield atom_hash_view
@@ -438,6 +442,15 @@ def _reaction_generator(
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
     max_iter: int | None = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
+    if atom_labels is None:
+        if any(
+            graph.get_atom_attribute(atom, "reaction") is not None
+            for atom in graph.atoms
+        ):
+            atom_labels = label_hash(graph, ("atom_type", "isotope", "reaction"))
+        else:
+            atom_labels = label_hash(graph)
+
     if hasattr(graph, "atom_stereo_changes") and hasattr(graph, "bond_stereo_changes"):
         ts = cast("StereoCondensedReactionGraph", graph).ts(
             infer_non_fleeting_stereo=False
@@ -595,8 +608,7 @@ def color_refine_scrg(
 
 def color_refine_hash_mg(graph: MolGraph) -> int:
     """Color-refined hash for plain `MolGraph` objects."""
-    initial_color_array = label_hash(graph)
-    color_array = color_refine_mg(graph, atom_labels=initial_color_array)
+    color_array = color_refine_mg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
 
@@ -605,8 +617,7 @@ def color_refine_hash_smg(graph: StereoMolGraph) -> int:
 
     Drops the extra sentinel slot the stereo generator appends.
     """
-    initial_color_array = label_hash(graph)
-    color_array = color_refine_smg(graph, atom_labels=initial_color_array)
+    color_array = color_refine_smg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
 
@@ -667,9 +678,7 @@ def circular_fingerprint(
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
+        non_hydrogens = np.asarray(graph.atom_types) != 1
         for _, colors in zip(range(radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])
@@ -712,7 +721,7 @@ def circular_stereo_fingerprint(
     """
     gen = circular_stereo_generator(graph)
 
-    # Skip iteration 0 (atom types only) — start from radius 1
+    # Start at radius 1, where stereo first contributes to the labels.
     next(gen)
 
     all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
@@ -722,9 +731,7 @@ def circular_stereo_fingerprint(
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
+        non_hydrogens = np.asarray(graph.atom_types) != 1
         for _, colors in zip(range(1, radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])

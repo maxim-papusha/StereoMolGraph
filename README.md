@@ -31,8 +31,9 @@ StereoMolGraph (SMG) is a library for graph representation of molecules and reac
 ## RDKit interoperability notes
 
 - Hydrogens must be explicit for bidirectional conversion.
-- Supports tetrahedral and non tetrahedral stereochemistry during conversion.
-- Bond orders, charges, unpaired electrons and other properties are not used!
+- Conversion preserves isotope mass numbers and supports tetrahedral and
+  non-tetrahedral stereochemistry.
+- Bond orders, charges and unpaired electrons do not contribute to graph identity.
 
 ## Installation
 

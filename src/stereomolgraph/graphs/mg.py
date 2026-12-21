@@ -18,7 +18,6 @@ from typing_extensions import Self
 
 from stereomolgraph.algorithms.circular import (
     color_refine_mg,
-    label_hash,
     numpy_int_multiset_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
@@ -94,8 +93,7 @@ class MolGraph:
 
     def _compute_colors(self) -> np.ndarray:
         """Compute the color refinement array. Override in subclasses."""
-        labels = label_hash(self)
-        return color_refine_mg(self, atom_labels=labels)
+        return color_refine_mg(self)
 
     def _get_colors(self) -> np.ndarray:
         """Return color array, using cache for frozen graphs."""
@@ -108,9 +106,9 @@ class MolGraph:
         return colors
 
     def _compute_hash(self) -> int:
-        """Compute the graph hash. Override in subclasses."""
+        """Compute the graph hash from its refined atom colors."""
         if self.n_atoms == 0:
-            return hash(self.__class__)
+            return 0
         return int(numpy_int_multiset_hash(self._get_colors()))
 
 

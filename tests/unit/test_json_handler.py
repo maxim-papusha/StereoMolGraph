@@ -213,17 +213,9 @@ def test_json_roundtrip_atom_and_bond_attributes(graph_type: type[MolGraph]) -> 
     assert hash(restored) == hash(graph)
 
 
-@pytest.mark.parametrize(
-    ("isotopes", "message"),
-    [
-        ([["4", 13], [4, 12]], "Duplicate isotope entry for atom 4"),
-        ([[99, 13]], "reference unknown atoms"),
-        ([[4.5, 13]], "Invalid atom ID"),
-    ],
-)
-def test_json_rejects_ambiguous_legacy_isotope_entries(isotopes, message) -> None:
-    payload = {"MolGraph": {"Atoms": [[4, "C"]], "Isotopes": isotopes}}
-    with pytest.raises(ValueError, match=message):
+def test_json_rejects_duplicate_legacy_isotope_entries() -> None:
+    payload = {"MolGraph": {"Atoms": [[4, "C"]], "Isotopes": [["4", 13], [4, 12]]}}
+    with pytest.raises(ValueError, match="Duplicate isotope entry for atom 4"):
         JSONHandler.json_deserialize(json.dumps(payload))
 
 

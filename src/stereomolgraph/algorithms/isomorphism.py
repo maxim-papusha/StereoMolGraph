@@ -2,14 +2,11 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping
+from itertools import repeat
 from typing import TYPE_CHECKING, NamedTuple, TypeAlias
 
-import numpy as np
-
-from stereomolgraph.algorithms.circular import label_hash
-
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Hashable, Iterable, Iterator
     from typing import TypeVar
 
     import numpy as np
@@ -163,8 +160,8 @@ def _sanity_check_and_init(
     if stereo_change and not stereo:
         raise ValueError("Stereo change is only available for stereo graphs.")
 
-    g1_nbrhd = {a: g1.neighbors[a] for a in g1.atoms}
-    g2_nbrhd = {a: g2.neighbors[a] for a in g2.atoms}
+    g1_nbrhd = g1.neighbors
+    g2_nbrhd = g2.neighbors
 
     if not subgraph:
         if len(g1_nbrhd) != len(g2_nbrhd):
@@ -175,36 +172,29 @@ def _sanity_check_and_init(
         ):
             return None
 
-    elif subgraph:
-        if len(g1_nbrhd) > len(g2_nbrhd):
-            ValueError("The second graph must be larger than the first one.")
-        elif len(g1_nbrhd) == len(g2_nbrhd):
-            raise ValueError(
-                "Both graphs have the same number of atoms. "
-                "Do not use subgraph isomorphism in this case."
-            )
-        elif Counter(len(nbr) for nbr in g1_nbrhd.values()) > Counter(
-            len(nbr) for nbr in g2_nbrhd.values()
-        ):
-            return None
+    elif len(g1_nbrhd) > len(g2_nbrhd):
+        return None
+    elif len(g1_nbrhd) == len(g2_nbrhd):
+        raise ValueError(
+            "Both graphs have the same number of atoms. "
+            "Do not use subgraph isomorphism in this case."
+        )
 
-    if atom_labels is None:
-        g1_colors, g2_colors = label_hash(g1), label_hash(g2)
-    else:
-        g1_colors, g2_colors = atom_labels
+    g1_colors, g2_colors = (
+        (repeat(0, len(g1)), repeat(0, len(g2))) if atom_labels is None else atom_labels
+    )
 
-    # Include exact atomic identity in addition to the refinement hash.
-    # This prevents collisions or user-provided labels from conflating isotopes.
+    # Match atomic identity exactly before comparing optional refinement colors.
     g1_labels = {
-        atom: (int(color), element, isotope)
-        for atom, color, element, isotope in zip(
-            g1.atoms, g1_colors, g1.atom_types, g1.isotopes, strict=True
+        atom: (element, isotope, int(color))
+        for atom, element, isotope, color in zip(
+            g1.atoms, g1.atom_types, g1.isotopes, g1_colors, strict=True
         )
     }
     g2_labels = {
-        atom: (int(color), element, isotope)
-        for atom, color, element, isotope in zip(
-            g2.atoms, g2_colors, g2.atom_types, g2.isotopes, strict=True
+        atom: (element, isotope, int(color))
+        for atom, element, isotope, color in zip(
+            g2.atoms, g2.atom_types, g2.isotopes, g2_colors, strict=True
         )
     }
 

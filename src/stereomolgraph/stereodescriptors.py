@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from functools import cache
+from math import inf
 from typing import (
     TYPE_CHECKING,
     Final,
@@ -11,6 +12,8 @@ from typing import (
     cast,
     runtime_checkable,
 )
+
+from stereomolgraph.algorithms._hashing import stable_hash
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -262,16 +265,21 @@ class _StereoMixin(Generic[A, P]):
         return atoms in self._perm_atoms()
 
     def __hash__(self) -> int:
-        orderings = frozenset(self._perm_atoms())
-        if self.parity in (None, 0):
-            return hash(orderings)
+        if self.parity not in (None, 0, 1, -1):
+            raise RuntimeError("Something is wrong with parity")
 
-        mirror_orderings = frozenset(self._perm_atoms(inverted=True))
-        if self.parity == 1:
-            return hash((orderings, mirror_orderings))
-        if self.parity == -1:
-            return hash((mirror_orderings, orderings))
-        raise RuntimeError("Something is wrong with parity")
+        # Normalize the signed configuration and choose one equivalent ordering.
+        orderings = self._perm_atoms(inverted=self.parity == -1)
+        if None in self.atoms:
+            ordering = min(
+                orderings,
+                key=lambda atoms: tuple(-inf if a is None else a for a in atoms),
+            )
+        else:
+            ordering = min(orderings)
+        parity = None if self.parity is None else abs(self.parity)
+        atoms = [None if atom is None else format(atom, "x") for atom in ordering]
+        return stable_hash((parity, atoms))
 
 
 class Tetrahedral(

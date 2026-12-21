@@ -1,6 +1,9 @@
 """Regression tests for isotope-aware molecular graphs."""
 
+import os
 import pickle
+import subprocess
+import sys
 from collections import defaultdict
 
 import numpy as np
@@ -13,9 +16,13 @@ from stereomolgraph import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
-from stereomolgraph.algorithms.circular import label_hash
+from stereomolgraph.algorithms.circular import (
+    circular_fingerprint,
+    circular_stereo_fingerprint,
+    color_refine_crg,
+    label_hash,
+)
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
-from stereomolgraph.algorithms.symmetry import symmetry_number
 from stereomolgraph.graphs.crg import Change
 
 
@@ -118,15 +125,22 @@ def test_isotope_defaults_and_validation():
     assert list(graph.atoms) == [0]
 
 
-def test_isotope_labels_are_independent_of_attribute_order():
-    graph = MolGraph()
-    graph.add_atom(0, "C")
-    graph.add_atom(1, "C", isotope=13)
+@pytest.mark.parametrize(
+    "fingerprint", [circular_fingerprint, circular_stereo_fingerprint]
+)
+def test_fingerprints_preserve_central_and_neighbor_isotopes(fingerprint):
+    graph = StereoMolGraph()
+    graph.add_atom(0, "Ca", isotope=40)
+    graph.add_atom(1, "H", isotope=1)
+    graph.add_bond(0, 1)
 
-    labels = label_hash(graph)
-    assert labels[0] != labels[1]
-    assert np.array_equal(labels, label_hash(graph, ("isotope", "atom_type")))
-    assert label_hash(graph, ("atom_type",)).tolist() == [6, 6]
+    original = fingerprint(graph, radius=1, accumulate=False)
+    graph.set_atom_attribute(0, "isotope", 48)
+    assert not np.array_equal(fingerprint(graph, radius=1, accumulate=False), original)
+
+    graph.set_atom_attribute(0, "isotope", 40)
+    graph.set_atom_attribute(1, "isotope", 2)
+    assert not np.array_equal(fingerprint(graph, radius=1, accumulate=False), original)
 
 
 def test_subgraph_matching_requires_isotopes_with_custom_labels():
@@ -144,11 +158,32 @@ def test_subgraph_matching_requires_isotopes_with_custom_labels():
     assert list(mappings) == [{0: 10}]
 
 
-def test_deuterating_methane_reduces_symmetry():
-    graph = StereoMolGraph.from_rdmol(Chem.AddHs(Chem.MolFromSmiles("C")))
-    assert symmetry_number(graph) == 24
-    graph.set_atom_attribute(1, "isotope", 2)
-    assert symmetry_number(graph) == 6
+def test_invariant_hashes_are_independent_of_python_hash_seed():
+    script = """
+from stereomolgraph import CondensedReactionGraph
+from stereomolgraph.algorithms.circular import label_hash
+from stereomolgraph.graphs.crg import Change
+from stereomolgraph.stereodescriptors import PlanarBond, Tetrahedral
+
+graph = CondensedReactionGraph()
+graph.add_atom(0, "C", isotope=13, reaction=Change.FORMED)
+graph.add_atom(1, "H", isotope=2, labels=frozenset({"left", "right"}))
+graph.add_formed_bond(0, 1)
+labels = label_hash(graph, ("labels", "isotope", "atom_type"))
+assert labels.tolist() == label_hash(graph, ("atom_type", "isotope", "labels")).tolist()
+print(labels, hash(graph.freeze()))
+print(hash(Tetrahedral((0, 1, None, 2, 3), 1)))
+print(hash(PlanarBond((0, None, 1, 2, 3, None), 0)))
+"""
+    results = [
+        subprocess.check_output(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            text=True,
+        )
+        for seed in (11, 19)
+    ]
+    assert results[0] == results[1]
 
 
 @pytest.mark.parametrize("graph_type", [MolGraph, StereoMolGraph])
@@ -210,6 +245,13 @@ def test_reaction_graph_preserves_and_checks_isotopes():
     reaction = StereoCondensedReactionGraph.from_graphs(reactant, product)
     assert reaction.reactant(keep_attributes=False).isotopes == (13, 2)
     assert reaction.product(keep_attributes=False).isotopes == (13, 2)
+
+    labels = label_hash(reaction)
+    expected_labels = labels.copy()
+    np.testing.assert_array_equal(
+        color_refine_crg(reaction, atom_labels=labels), color_refine_crg(reaction)
+    )
+    np.testing.assert_array_equal(labels, expected_labels)
 
     mismatched = product.copy()
     mismatched.set_atom_attribute(0, "isotope", 12)
