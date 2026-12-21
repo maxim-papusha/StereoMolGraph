@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 from collections import defaultdict
+from functools import cache
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -167,6 +168,13 @@ def circular_generator(
         yield atom_hash_view
 
 
+@cache
+def _bond_type_label(cls: type) -> np.int64:
+    """Distinguish types with the same permutations, e.g. PlanarBond and AtropBond."""
+    name = f"{cls.__module__}.{cls.__qualname__}"
+    return _numpy_int_tuple_hash(np.fromiter(map(ord, name), dtype=np.int64))[()]
+
+
 def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
@@ -247,7 +255,8 @@ def circular_stereo_generator(
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
             )
 
-            grouped_bond_stereo[stereo.PERMUTATION_GROUP].append((bond, nbr_atoms))
+            key = (type(stereo), stereo.PERMUTATION_GROUP)
+            grouped_bond_stereo[key].append((bond, nbr_atoms))
 
             for atom in bond:
                 atoms_with_bond_stereo.add(atom)
@@ -319,7 +328,7 @@ def circular_stereo_generator(
             # by reference
 
     # bond_stereo
-    for perm_group, atom_nbr_atoms_list_tup in grouped_bond_stereo.items():
+    for (cls, perm_group), atom_nbr_atoms_list_tup in grouped_bond_stereo.items():
         atom_arr_ids = np.array(
             [
                 [arr_id_dict[atom] for atom in bond]
@@ -346,8 +355,9 @@ def circular_stereo_generator(
         b_perm_nbrs = np.zeros(perm_atoms.shape, dtype=np.int64)
         i_b_perm_nbrs.append(b_perm_nbrs)
         i_b_perm.append(np.zeros(b_perm_nbrs.shape[0:2], dtype=np.int64))
-        i_bond_stereo = np.zeros(b_perm_nbrs.shape[0:1], dtype=np.int64)
-        i_bond_stereo.fill(_numpy_int_tuple_hash(_numpy_int_tuple_hash(arr_perm_group)))
+        i_bond_stereo = np.full(
+            len(atom_arr_ids), _bond_type_label(cls), dtype=np.int64
+        )
         i_b.append(i_bond_stereo)
 
         for stereo_id, (atom_arr_id1, atom_arr_id2) in enumerate(atom_arr_ids):
@@ -379,7 +389,7 @@ def circular_stereo_generator(
         i_hash = np.empty((len(pntr_groups), key), dtype=np.int64)
         i_atoms_with_n_stereo.append((atoms, i_hash, pntr_groups))
 
-    for count in itertools.count(1, 1):
+    for radius in itertools.count(1):
         # atom stereo
         for perm_atoms, a_perm_nbrs, a_perm, a in zip(
             as_perm_atoms, i_a_perm_nbrs, i_a_perm, i_a
@@ -396,21 +406,22 @@ def circular_stereo_generator(
             pair[:, 1] = atom_hash[ids]
             _numpy_int_tuple_hash(pair, out=d)
 
-        # bond stereo
-        if count != 0:
+        # Bond descriptors reach two bonds away, so they use radius i - 2.
+        if radius > 1:
             for perm_atoms, b_perm_nbrs, b_perm, b in zip(
                 bs_perm_atoms, i_b_perm_nbrs, i_b_perm, i_b
             ):
                 _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm)
                 numpy_int_multiset_hash(b_perm, out=b)
 
+        # Save radius i - 1 before writing any group of new atom colors.
+        if i_b:
+            prev_atom_hash[:] = atom_hash
         for (
             atoms,
             i_stereo,
             ptr_lsts,
         ) in i_atoms_with_n_stereo:  # atoms, i_stereo, group
-            prev_atom_hash[:] = atom_hash[:]
-
             i_stereo[:] = np.asarray(
                 [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
             )

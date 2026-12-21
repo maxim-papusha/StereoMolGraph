@@ -1,10 +1,38 @@
 import numpy as np
+from rdkit import Chem
 
 from stereomolgraph.algorithms.circular import (
     circular_fingerprint,
     circular_stereo_fingerprint,
+    circular_stereo_generator,
 )
 from stereomolgraph.graphs import MolGraph, StereoMolGraph
+from stereomolgraph.stereodescriptors import AtropBond
+
+
+def _stereo_graph(smiles):
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    return StereoMolGraph.from_rdmol(mol, stereo_complete=True)
+
+
+def test_bond_stereo_respects_radius():
+    # Atom 1 is the alkene carbon next to F, three bonds from the changed atom.
+    def colors(smiles):
+        gen = circular_stereo_generator(_stereo_graph(smiles))
+        return [next(gen)[1] for _ in range(4)]
+
+    left, right = colors("F/C=C/CC"), colors("F/C=C/CO")
+    assert left[:3] == right[:3]
+    assert left[3] != right[3]
+
+
+def test_first_radius_distinguishes_bond_types_with_the_same_permutations():
+    graph = _stereo_graph("F/C=C/Cl")
+    planar = next(iter(graph.bond_stereo.values()))
+    before = circular_stereo_fingerprint(graph, radius=1, n_bits=None)
+    graph.set_bond_stereo(AtropBond(planar.atoms, 1))
+    after = circular_stereo_fingerprint(graph, radius=1, n_bits=None)
+    assert before[1] != after[1]
 
 
 def test_ring_keeps_singletons_and_one_minimum_identifier():
