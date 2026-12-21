@@ -511,6 +511,8 @@ def _color_refine(
     generator: Callable,
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    *,
+    has_bond_stereo: bool = False,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     sm_generator = generator(graph, atom_labels=atom_labels)
 
@@ -519,15 +521,15 @@ def _color_refine(
     atom_hash = next(sm_generator)
     n_atom_classes = np.unique(atom_hash).shape[0]
 
+    # Bond descriptors use colors from two rounds back. One unchanged round
+    # can still be followed by a split when those colors reach the bond.
+    required_stable_rounds = 2 if has_bond_stereo else 1
+    stable_rounds = 0
     counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
     for _ in counter:
         atom_hash = next(sm_generator)
         new_n_classes = np.unique(atom_hash).shape[0]
-        if new_n_classes == n_atom_classes:
-            break
-        elif new_n_classes == n_atoms:
-            break
-        elif new_n_classes < n_atom_classes:
+        if new_n_classes < n_atom_classes:
             raise RuntimeError("Number of atom classes decreased.")
         elif new_n_classes > n_atoms:
             raise RuntimeError(
@@ -535,8 +537,10 @@ def _color_refine(
                 f"n_classes: {new_n_classes} and n_atoms: {n_atoms}, "
                 f"old_classes{n_atom_classes}"
             )
-        else:
-            n_atom_classes = new_n_classes
+        stable_rounds = stable_rounds + 1 if new_n_classes == n_atom_classes else 0
+        if new_n_classes == n_atoms or stable_rounds == required_stable_rounds:
+            break
+        n_atom_classes = new_n_classes
 
     return atom_hash
 
@@ -564,6 +568,7 @@ def color_refine_smg(
         generator=circular_stereo_generator,
         max_iter=max_iter,
         atom_labels=atom_labels,
+        has_bond_stereo=any(s.parity is not None for s in graph.bond_stereo.values()),
     )
 
 
@@ -585,11 +590,18 @@ def color_refine_scrg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
+    has_bond_stereo = any(s.parity is not None for s in graph.bond_stereo.values())
+    has_bond_change = any(
+        s is not None and s.parity is not None
+        for changes in graph.bond_stereo_changes.values()
+        for s in changes.values()
+    )
     return _color_refine(
         graph=graph,
         generator=reaction_circular_stereo_generator,
         max_iter=max_iter,
         atom_labels=atom_labels,
+        has_bond_stereo=has_bond_stereo or has_bond_change,
     )
 
 

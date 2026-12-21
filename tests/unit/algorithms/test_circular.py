@@ -6,6 +6,7 @@ from stereomolgraph.algorithms.circular import (
     circular_fingerprint,
     circular_stereo_fingerprint,
     circular_stereo_generator,
+    color_refine_smg,
 )
 from stereomolgraph.graphs import MolGraph, StereoMolGraph
 from stereomolgraph.stereodescriptors import AtropBond
@@ -34,6 +35,12 @@ def test_first_radius_distinguishes_bond_types_with_the_same_permutations():
     graph.set_bond_stereo(AtropBond(planar.atoms, 1))
     after = circular_stereo_fingerprint(graph, radius=1, n_bits=None)
     assert before[1] != after[1]
+
+
+def test_refinement_waits_for_bond_stereo_after_an_unchanged_first_radius():
+    # The E and Z fragments have the same three atom classes until radius two.
+    graph = _stereo_graph(r"F/C=C/F.F/C=C\F")
+    assert np.unique(color_refine_smg(graph)).size == 6
 
 
 def test_ring_aggregates_different_roots_of_the_same_atom_set():
