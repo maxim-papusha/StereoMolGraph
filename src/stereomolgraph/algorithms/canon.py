@@ -23,7 +23,6 @@ from stereomolgraph import (
 from stereomolgraph.algorithms.circular import (
     color_refine_crg,
     color_refine_mg,
-    color_refine_scrg,
     color_refine_smg,
 )
 from stereomolgraph.graphs.crg import Change
@@ -53,7 +52,6 @@ class _Parameters:
     stereo: Mapping[AtomId | Bond, Stereo]
 
     stereo_changes: list[tuple[AtomId | Bond, Change, Stereo]]
-    stereo_changes_of_atoms: Mapping[AtomId, list[tuple[Change, Stereo]]]
 
 
 @dataclass
@@ -82,14 +80,19 @@ class _CanonState:
 def canon_atom_num(g: MolGraph) -> Mapping[AtomId, int]:
     """Assign canonical numbers from 1 in a single search of the whole graph.
 
-    For reaction graphs, number all atoms incident to formed or broken bonds
-    first, then remaining atoms included in stereo-change descriptors, then the
-    rest. These priorities hold across disconnected or separated regions;
-    lone-pair placeholders are excluded.
-    Within each group, prefer non-hydrogens in the frontier, then atoms linked
-    to numbered atoms by reaction-tagged bonds. Stereo-change descriptors and
-    their change types contribute directly to traversal labels. Ordinary molecular
-    graphs finish the current component before choosing another start atom.
+    The search compares mapped reactions in four stages.
+
+    1. Center connectivity. Number formed/broken bond endpoints first, then
+       remaining atoms in broken/formed stereo descriptors. Use only elements
+       and tagged edges within these groups, ignoring outside substituents.
+       Lone-pair placeholders are excluded.
+    2. Full connectivity and bond changes, using stereo-free refinement.
+    3. Reactant and product stereo under the same numbering.
+    4. Fleeting stereo, including sites absent from both endpoints.
+
+    Restart within a center group if its frontier is empty. Within a group,
+    prefer non-hydrogens, then connections through reaction-tagged bonds.
+    Ordinary molecular graphs finish each component before starting another.
     Discard branches with worse label prefixes. Break ties between complete
     numberings by comparing their exact graph certificates.
 
@@ -102,9 +105,8 @@ def canon_atom_num(g: MolGraph) -> Mapping[AtomId, int]:
 def _initialize(g: MolGraph) -> _Parameters:
     """Prepare fixed colors, neighborhoods, and stereo records for the search."""
 
-    if isinstance(g, StereoCondensedReactionGraph):
-        refine = color_refine_scrg
-    elif isinstance(g, CondensedReactionGraph):
+    # For reactions even a neighbor color must be independent of stereo.
+    if isinstance(g, CondensedReactionGraph):
         refine = color_refine_crg
     elif isinstance(g, StereoMolGraph):
         refine = color_refine_smg
@@ -121,24 +123,24 @@ def _initialize(g: MolGraph) -> _Parameters:
     atom_color_frequency = {atom: label_class_sizes[colors[atom]] for atom in g.atoms}
 
     stereo_of_atoms: dict[AtomId, list[Stereo]] = defaultdict(list)
-    if isinstance(g, StereoMolGraph):
+    if isinstance(g, StereoMolGraph) and not isinstance(g, CondensedReactionGraph):
         for stereo in g.stereo.values():
             for atom in stereo.atoms:
                 if atom is not None:
                     stereo_of_atoms[atom].append(stereo)
 
     stereo_changes = []
-    stereo_changes_of_atoms: dict[AtomId, list[tuple[Change, Stereo]]] = defaultdict(
-        list
-    )
+    stereo_change_atoms: set[AtomId] = set()
     if isinstance(g, StereoCondensedReactionGraph):
         for changes in (g.atom_stereo_changes, g.bond_stereo_changes):
             for site, records in changes.items():
                 for change, stereo in records.items():
                     if stereo is not None:
                         stereo_changes.append((site, change, stereo))
-                        for atom in {atom for atom in stereo.atoms if atom is not None}:
-                            stereo_changes_of_atoms[atom].append((change, stereo))
+                        if change != Change.FLEETING:
+                            stereo_change_atoms.update(
+                                a for a in stereo.atoms if a is not None
+                            )
 
     bond_changes = {}
     active_atoms: set[AtomId] = set()
@@ -158,11 +160,10 @@ def _initialize(g: MolGraph) -> _Parameters:
         stereo_of_atoms=stereo_of_atoms,
         atom_types=dict(zip(g.atoms, g.atom_types)),
         active_atoms=frozenset(active_atoms),
-        stereo_change_atoms=frozenset(stereo_changes_of_atoms),
+        stereo_change_atoms=frozenset(stereo_change_atoms),
         bond_changes=bond_changes,
         stereo=g.stereo if isinstance(g, StereoMolGraph) else {},
         stereo_changes=stereo_changes,
-        stereo_changes_of_atoms=stereo_changes_of_atoms,
     )
 
 
@@ -262,6 +263,38 @@ def _record_leaf(params: _Parameters, state: _CanonState) -> None:
 # Candidate ordering and partial stereo labels.
 
 
+def _center_label(
+    atom_id: AtomId,
+    params: _Parameters,
+    current_mapping: Mapping[AtomId, int],
+) -> _Label:
+    """Encode the induced center without outside degrees, colors or stereo.
+
+    Recording each edge to an earlier number makes equal completed prefixes
+    agree on the entire numbered center, even when several mappings tie.
+    """
+    active = atom_id in params.active_atoms
+    element = params.atom_types[atom_id]
+    numbered = []
+    neighbors = []
+    center = params.active_atoms
+    if not active:
+        center = center | params.stereo_change_atoms
+    for nbr in params.nbrhds[atom_id] & center:
+        change = params.bond_changes.get(frozenset((atom_id, nbr)), "")
+        neighbors.append((change, params.atom_types[nbr]))
+        if nbr in current_mapping:
+            numbered.append((current_mapping[nbr], change))
+    return (
+        0 if active else 1,
+        element == 1,
+        not any(change for _, change in numbered),
+        element,
+        sorted(numbered),
+        sorted(neighbors),
+    )
+
+
 def _candidate_label(
     atom_id: AtomId,
     params: _Parameters,
@@ -269,18 +302,13 @@ def _candidate_label(
 ) -> _Label:
     """Prefer reaction groups, non-H atoms, then changed-bond connections.
 
-    Rare colors and high degree resolve further ties. Neighbor records put
-    reaction-tagged bonds first, then earlier assigned numbers. Changed stereo
-    descriptors are compared before ordinary stereo and the final color.
+    Only molecular graphs use stereo during traversal. Reaction stereo
+    breaks ties between complete connectivity records in _graph_certificate.
     """
-    unmapped_atom_num = len(params.nbrhds) + 1
-    if atom_id in params.active_atoms:
-        reaction_group = 0
-    elif atom_id in params.stereo_change_atoms:
-        reaction_group = 1
-    else:
-        reaction_group = 2
+    if atom_id in params.active_atoms or atom_id in params.stereo_change_atoms:
+        return _center_label(atom_id, params, current_mapping)
 
+    unmapped_atom_num = len(params.nbrhds) + 1
     neighbor_label = []
     changed_connection = False
     for nbr in params.nbrhds[atom_id]:
@@ -296,15 +324,6 @@ def _candidate_label(
         if change and nbr in current_mapping:
             changed_connection = True
     neighbor_label.sort()
-    stereo_change_label = sorted(
-        (
-            change.value,
-            stereo.__class__.__module__,
-            stereo.__class__.__qualname__,
-            _canonical_stereo_label(atom_id, stereo, current_mapping, params.colors),
-        )
-        for change, stereo in params.stereo_changes_of_atoms.get(atom_id, [])
-    )
     stereo_label = sorted(
         _canonical_stereo_label(
             atom_id,
@@ -316,13 +335,12 @@ def _candidate_label(
     )
 
     return (
-        reaction_group,
+        2,
         params.atom_types[atom_id] == 1,
         not changed_connection,
         params.atom_color_frequency[atom_id],
         -params.degrees[atom_id],
         neighbor_label,
-        stereo_change_label,
         stereo_label,
         params.colors[atom_id],
     )
@@ -386,7 +404,12 @@ def _graph_certificate(
     )
     stereo_changes = tuple(
         sorted(
-            (change.value, _stereo_record(site, stereo, mapping))
+            # Compare both endpoints before any fleeting descriptor.
+            (
+                change == Change.FLEETING,
+                change.value,
+                _stereo_record(site, stereo, mapping),
+            )
             for site, change, stereo in params.stereo_changes
         )
     )
