@@ -22,7 +22,12 @@ from stereomolgraph.algorithms.canon import (
     canon_atom_num,
     _initialize,
 )
-from stereomolgraph.stereodescriptors import PlanarBond, SquarePlanar, Tetrahedral
+from stereomolgraph.stereodescriptors import (
+    AtropBond,
+    PlanarBond,
+    SquarePlanar,
+    Tetrahedral,
+)
 
 
 def _graph(n, edges):
@@ -421,8 +426,8 @@ def _assert_active_first(graph, mapping):
             atom
             for records in (graph.atom_stereo_changes, graph.bond_stereo_changes)
             for changes in records.values()
-            for stereo in changes.values()
-            if stereo is not None
+            for stage, stereo in changes.items()
+            if stage != Change.FLEETING and stereo is not None
             for atom in stereo.atoms
             if atom is not None
         } - active
@@ -476,6 +481,74 @@ def test_separated_active_regions_precede_inactive_frontier(graph_type, connecte
     _assert_active_first(graph, mapping)
 
 
+def test_center_order_is_independent_of_substituents(graph_type):
+    # Both sides of the broken C-C bond can have the higher global degree.
+    graph = graph_type()
+    for atom, element in enumerate(("C", "C", "N", "O")):
+        graph.add_atom(atom, element)
+    graph.add_broken_bond(0, 1)
+    graph.add_formed_bond(0, 2)
+    graph.add_formed_bond(1, 3)
+    reference = _bond_signature(graph, canon_atom_num(graph))
+    for site in (0, 1):
+        extended = graph.copy()
+        for atom in (4, 5):
+            extended.add_atom(atom, "F")
+            extended.add_bond(site, atom)
+        assert _bond_signature(graph, canon_atom_num(extended)) == reference
+
+
+def test_twist_preserves_connectivity_and_endpoint_order():
+    # Opposite twists of an asymmetric alkene with two chiral substituents.
+    def endpoint(smiles):
+        return StereoMolGraph.from_rdmol(Chem.AddHs(Chem.MolFromSmiles(smiles)))
+
+    e = endpoint("C[C@@H](F)/C=C/[C@H](Cl)C")
+    z = endpoint(r"C[C@@H](F)/C=C\[C@H](Cl)C")
+    graph = StereoCondensedReactionGraph.from_graphs(e, z)
+    bond = frozenset((3, 4))
+    broken = e.get_bond_stereo(bond)
+    formed = z.get_bond_stereo(bond)
+    skeletons = []
+    records = []
+    for sign in (1, -1):
+        graph.set_bond_stereo_change(
+            broken=broken, formed=formed, fleeting=AtropBond(broken.atoms, sign)
+        )
+        mapping = canon_atom_num(graph)
+        assert {mapping[a] for a in broken.atoms} == set(range(1, 7))
+        skeletons.append(_bond_signature(graph, mapping))
+        records.append(_graph_certificate(_initialize(graph), mapping))
+        pruned = canon_atom_num(graph, prune_automorphisms=True)
+        assert _graph_certificate(_initialize(graph), pruned) == records[-1]
+    assert skeletons[0] == skeletons[1]
+    assert records[0] != records[1]
+
+
+def test_formed_stereo_breaks_symmetry_before_fleeting_stereo():
+    # Two constitutionally identical sites. Make the fleeting preference
+    # alternate between reinforcing and opposing the endpoint preference.
+    graph = StereoCondensedReactionGraph()
+    for start in (0, 4):
+        for i, element in enumerate(("N", "C", "F", "Cl")):
+            graph.add_atom(start + i, element)
+            if i:
+                graph.add_bond(start, start + i)
+    endpoints = []
+    for sign in (1, -1):
+        for start, parity in ((0, 1), (4, -1)):
+            atoms = (start, start + 1, start + 2, start + 3, None)
+            graph.set_atom_stereo_change(
+                formed=Tetrahedral(atoms, parity),
+                fleeting=Tetrahedral(atoms, sign * parity),
+            )
+        mapping = canon_atom_num(graph)
+        endpoints.append(_graph_certificate(_initialize(graph.product()), mapping))
+        pruned = canon_atom_num(graph, prune_automorphisms=True)
+        assert _score(_initialize(graph), pruned) == _score(_initialize(graph), mapping)
+    assert endpoints[0] == endpoints[1]
+
+
 def test_fleeting_bonds_do_not_make_atoms_active(graph_type):
     graph = graph_type()
     for atom in range(4):
@@ -492,15 +565,14 @@ def test_changed_bond_connection_precedes_regular_connection(
     graph_type, change, element, monkeypatch
 ):
     monkeypatch.setattr(canon, "color_refine_crg", lambda graph: [0] * len(graph))
-    monkeypatch.setattr(canon, "color_refine_scrg", lambda graph: [0] * len(graph))
     graph = graph_type()
-    for atom in range(6):
-        graph.add_atom(atom, element if atom == 1 else "C")
+    for atom, symbol in enumerate(("C", element, "N", "N", "N", "N")):
+        graph.add_atom(atom, symbol)
     graph.add_bond(0, 1, reaction=change)
     graph.add_formed_bond(2, 3)
     for atom in (2, 4, 5):
         graph.add_bond(0, atom)
-    # All four active atoms compete in the first group. Atom 2 has greater
+    # Atom 0 starts by element and local neighbors. Atom 2 has greater
     # degree than atom 1 but is connected to the starting atom by a regular bond.
     mapping = canon_atom_num(graph)
     assert mapping[0] == 1
@@ -515,8 +587,7 @@ def test_changed_bond_connection_precedes_regular_connection(
 
 
 @pytest.mark.parametrize("kind", ["atom", "bond"])
-def test_stereo_change_type_directly_orders_equal_color_candidates(kind, monkeypatch):
-    monkeypatch.setattr(canon, "color_refine_scrg", lambda graph: [0] * len(graph))
+def test_stereo_change_type_breaks_connectivity_ties(kind):
     graph = StereoCondensedReactionGraph()
     for start, phase in ((0, "broken"), (5, "formed")):
         for atom in range(start, start + 4):
@@ -542,7 +613,7 @@ def test_stereo_change_type_directly_orders_equal_color_candidates(kind, monkeyp
                 }
             )
     params = _initialize(graph)
-    assert _candidate_label(1, params, {}) < _candidate_label(6, params, {})
+    assert _candidate_label(1, params, {}) == _candidate_label(6, params, {})
     expected = _exhaustive_score(params)
     rng = Random(13)
     for _ in range(5):
@@ -570,10 +641,9 @@ def test_stereo_change_type_directly_orders_equal_color_candidates(kind, monkeyp
         ),
     ],
 )
-def test_stereo_change_descriptor_directly_affects_priority(
-    original_descriptor, descriptor, monkeypatch
+def test_stereo_change_descriptor_only_affects_certificate(
+    original_descriptor, descriptor
 ):
-    monkeypatch.setattr(canon, "color_refine_scrg", lambda graph: [0] * len(graph))
     graph = StereoCondensedReactionGraph()
     for atom in range(4):
         graph.add_atom(atom, "C")
@@ -581,13 +651,15 @@ def test_stereo_change_descriptor_directly_affects_priority(
         graph.add_bond(0, atom)
     graph.set_atom_stereo_change(formed=original_descriptor)
     mapping = {1: 1, 2: 2, 3: 3}
-    original = _candidate_label(0, _initialize(graph), mapping)
+    before = _initialize(graph)
     graph.set_atom_stereo_change(formed=descriptor)
-    assert _candidate_label(0, _initialize(graph), mapping) != original
+    after = _initialize(graph)
+    assert _candidate_label(0, before, mapping) == _candidate_label(0, after, mapping)
+    mapping[0] = 4
+    assert _graph_certificate(before, mapping) != _graph_certificate(after, mapping)
 
 
-def test_bond_stereo_change_orientation_directly_affects_priority(monkeypatch):
-    monkeypatch.setattr(canon, "color_refine_scrg", lambda graph: [0] * len(graph))
+def test_bond_stereo_change_orientation_only_affects_certificate():
     graph = StereoCondensedReactionGraph()
     for atom in range(4):
         graph.add_atom(atom, "C")
@@ -595,9 +667,12 @@ def test_bond_stereo_change_orientation_directly_affects_priority(monkeypatch):
         graph.add_bond(atom, atom + 1)
     graph.set_bond_stereo_change(formed=PlanarBond((0, None, 1, 2, 3, None), 0))
     mapping = {0: 1, 2: 2, 3: 3}
-    original = _candidate_label(1, _initialize(graph), mapping)
+    before = _initialize(graph)
     graph.set_bond_stereo_change(formed=PlanarBond((None, 0, 1, 2, 3, None), 0))
-    assert _candidate_label(1, _initialize(graph), mapping) != original
+    after = _initialize(graph)
+    assert _candidate_label(1, before, mapping) == _candidate_label(1, after, mapping)
+    mapping[1] = 4
+    assert _graph_certificate(before, mapping) != _graph_certificate(after, mapping)
 
 
 @pytest.mark.parametrize("n", [0, 1, 3])
@@ -641,7 +716,6 @@ def test_exact_certificate_rejects_exchanging_formed_and_broken_bonds(
 ):
     # Make all colors collide: reaction identity must come from exact bond tags.
     monkeypatch.setattr(canon, "color_refine_crg", lambda graph: [0] * len(graph))
-    monkeypatch.setattr(canon, "color_refine_scrg", lambda graph: [0] * len(graph))
     graph = graph_type()
     for atom in range(4):
         graph.add_atom(atom, "C")
@@ -694,8 +768,7 @@ def test_reaction_stereo_changes_and_lone_pairs_survive_shuffle(kind):
         assert _graph_certificate(_initialize(shuffled), mapping) == expected
 
 
-def test_exact_certificate_distinguishes_stereo_changes(monkeypatch):
-    monkeypatch.setattr(canon, "color_refine_scrg", lambda graph: [0] * len(graph))
+def test_exact_certificate_distinguishes_stereo_changes():
     graph = StereoCondensedReactionGraph()
     for atom in range(5):
         graph.add_atom(atom, "C")
@@ -746,7 +819,8 @@ def test_bond_changes_then_stereo_changes_then_rest(
             graph.add_bond(a, b)
 
     params = _initialize(graph)
-    assert params.stereo_change_atoms == frozenset((2, 3, 4, 5, 7, 8, 9, 10))
+    expected_atoms = set() if phase == "fleeting" else {2, 3, 4, 5, 7, 8, 9, 10}
+    assert params.stereo_change_atoms == expected_atoms
     expected_score = _exhaustive_score(params)
     expected_certificate = expected_score[1]
     rng = Random(17)
@@ -754,8 +828,8 @@ def test_bond_changes_then_stereo_changes_then_rest(
     _assert_active_first(graph, mapping)
     assert _score(params, mapping) == expected_score
     assert _graph_certificate(params, mapping) == expected_certificate
-    # Stereo-change hydrogens must precede every atom in the final group.
-    assert max(mapping[5], mapping[10]) < min(mapping[6], mapping[11])
+    if phase != "fleeting":
+        assert max(mapping[5], mapping[10]) < min(mapping[6], mapping[11])
     for _ in range(3):
         graph = _shuffled(graph, rng)
         mapping = canon_atom_num(graph)

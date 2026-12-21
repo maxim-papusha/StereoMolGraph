@@ -102,8 +102,8 @@ def _assert_enumeration_requirements(graph, mapping):
             atom
             for records in (graph.atom_stereo_changes, graph.bond_stereo_changes)
             for phases in records.values()
-            for stereo in phases.values()
-            if stereo is not None
+            for stage, stereo in phases.items()
+            if stage != Change.FLEETING and stereo is not None
             for atom in stereo.atoms
             if atom is not None
         }
