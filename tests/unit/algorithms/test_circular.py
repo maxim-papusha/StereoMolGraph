@@ -6,6 +6,7 @@ from stereomolgraph.algorithms.circular import (
     circular_fingerprint,
     circular_stereo_fingerprint,
     circular_stereo_generator,
+    color_refine_hash_smg,
     color_refine_smg,
 )
 from stereomolgraph.graphs import MolGraph, StereoMolGraph
@@ -41,6 +42,14 @@ def test_refinement_waits_for_bond_stereo_after_an_unchanged_first_radius():
     # The E and Z fragments have the same three atom classes until radius two.
     graph = _stereo_graph(r"F/C=C/F.F/C=C\F")
     assert np.unique(color_refine_smg(graph)).size == 6
+
+
+def test_refinement_keeps_bond_stereo_when_all_atom_colors_are_distinct():
+    # All colors are distinct at radius one. The bond sees the different
+    # carbon ligands (cyano and ethynyl) only at radius three.
+    left = _stereo_graph("F/C(Cl)=C(/C#N)C#C")
+    right = _stereo_graph(r"F/C(Cl)=C(\C#N)C#C")
+    assert color_refine_hash_smg(left) != color_refine_hash_smg(right)
 
 
 def test_ring_aggregates_different_roots_of_the_same_atom_set():

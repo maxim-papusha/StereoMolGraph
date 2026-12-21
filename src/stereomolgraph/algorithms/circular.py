@@ -521,8 +521,8 @@ def _color_refine(
     atom_hash = next(sm_generator)
     n_atom_classes = np.unique(atom_hash).shape[0]
 
-    # Bond descriptors use colors from two rounds back. One unchanged round
-    # can still be followed by a split when those colors reach the bond.
+    # Bond descriptors read colors from two rounds back. Even if every atom
+    # is distinct, the latest ligand colors still need to reach the bond.
     required_stable_rounds = 2 if has_bond_stereo else 1
     stable_rounds = 0
     counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
@@ -538,7 +538,9 @@ def _color_refine(
                 f"old_classes{n_atom_classes}"
             )
         stable_rounds = stable_rounds + 1 if new_n_classes == n_atom_classes else 0
-        if new_n_classes == n_atoms or stable_rounds == required_stable_rounds:
+        if stable_rounds == required_stable_rounds:
+            break
+        if new_n_classes == n_atoms and not has_bond_stereo:
             break
         n_atom_classes = new_n_classes
 
