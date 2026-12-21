@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, cast
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable, Iterator
+    from collections.abc import Callable, Collection, Iterator
     from typing import TypeVar
 
     from stereomolgraph.graphs import (
@@ -647,10 +647,6 @@ def modulo_fold(vec: np.ndarray, n_bits: int = 1024, count: bool = True) -> np.n
     return fp
 
 
-_AtomSetMode = bool | Literal["min", "unique", "multiset"]
-_ATOM_SET_TAG = int.from_bytes(b"atom-set", "big")
-
-
 def _incident_bond_sets(graph: MolGraph) -> dict[int, frozenset[int]]:
     """At radius one, each center covers exactly its incident bonds."""
     incident: dict[int, set[int]] = {atom: set() for atom in graph.atoms}
@@ -658,23 +654,6 @@ def _incident_bond_sets(graph: MolGraph) -> dict[int, frozenset[int]]:
         for atom in bond:
             incident[atom].add(index)
     return {atom: frozenset(bonds) for atom, bonds in incident.items()}
-
-
-def _group_identifiers(
-    groups: Iterable[list[np.int64]], mode: _AtomSetMode
-) -> Iterator[np.int64]:
-    """Reduce the rooted identifiers of each distinct environment at one radius."""
-    for group in groups:
-        if len(group) == 1:
-            yield group[0]
-        elif mode == "unique":
-            yield from dict.fromkeys(group)
-        elif mode == "multiset":
-            # Keep multiplicities and distinguish the group from a rooted tuple.
-            values = np.array([_ATOM_SET_TAG, *sorted(group)], dtype=np.int64)
-            yield _numpy_int_tuple_hash(values)[()]
-        else:
-            yield min(group)
 
 
 def _circular_fingerprint(
@@ -687,66 +666,53 @@ def _circular_fingerprint(
     count: bool,
     accumulate: bool,
     include_hydrogens: bool,
-    deduplicate_atom_sets: _AtomSetMode,
-    deduplicate_bond_sets: bool = False,
+    deduplicate_bond_sets: bool,
 ) -> np.ndarray:
     """Collect each requested radius before folding the identifiers."""
     if radius < 0:
         raise ValueError("radius must be nonnegative")
     if n_bits is not None and n_bits < 0:
         raise ValueError("n_bits must be nonnegative or None")
-    if deduplicate_atom_sets not in (False, True, "min", "unique", "multiset"):
-        raise ValueError(
-            "deduplicate_atom_sets must be False, True, 'min', 'unique' or 'multiset'"
-        )
-    if deduplicate_atom_sets and deduplicate_bond_sets:
-        raise ValueError("Cannot deduplicate by both atom sets and bond sets")
 
     centers = (
         np.arange(graph.n_atoms)
         if include_hydrogens
         else np.flatnonzero(np.asarray(graph.atom_types) != 1)
     )
-    mode = "min" if deduplicate_bond_sets else deduplicate_atom_sets
-    if mode:
+    if deduplicate_bond_sets:
         neighbors = graph.neighbors
         atoms = tuple(graph.atoms)
-        environments = (
-            _incident_bond_sets(graph)
-            if deduplicate_bond_sets
-            else {atom: frozenset((atom,)) for atom in atoms}
-        )
+        environments = _incident_bond_sets(graph)
         # Isolated atoms have no positive-radius bond environment.
         seen: set[frozenset[int]] = {frozenset()}
 
     layers = []
     for r, colors in zip(range(radius + 1), gen):
         keep = accumulate or r == radius
-        if not mode or r == 0:
+        if not deduplicate_bond_sets or r == 0:
             if keep and (r > 0 or include_radius_zero):
                 layers.append(colors[centers])
             continue
 
-        # Atom sets start at radius zero and bond sets at radius one.
-        if r > 1 or deduplicate_atom_sets:
+        if r > 1:
             environments = {
                 atom: environments[atom].union(*(environments[n] for n in adjacent))
                 for atom, adjacent in neighbors.items()
             }
-        if not keep and not deduplicate_bond_sets:
+        if not keep:
+            # Earlier radii take precedence even when only the last is requested.
+            seen.update(environments[atoms[index]] for index in centers)
             continue
 
-        groups: dict[frozenset[int], list[np.int64]] = defaultdict(list)
+        minima: dict[frozenset[int], np.int64] = {}
         for index in centers:
-            key = environments[atoms[index]]
-            if key not in seen:
-                groups[key].append(colors[index])
-        if deduplicate_bond_sets:
-            # Earlier radii take precedence even when only the last is requested.
-            seen.update(groups)
-        if keep:
-            identifiers = _group_identifiers(groups.values(), mode)
-            layers.append(np.fromiter(identifiers, dtype=np.int64))
+            bonds = environments[atoms[index]]
+            if bonds in seen:
+                continue
+            if bonds not in minima or colors[index] < minima[bonds]:
+                minima[bonds] = colors[index]
+        seen.update(minima)
+        layers.append(np.fromiter(minima.values(), dtype=np.int64))
 
     fp = np.concatenate(layers) if layers else np.empty(0, dtype=np.int64)
     if n_bits:
@@ -767,7 +733,6 @@ def circular_fingerprint(
     accumulate: bool = True,
     include_hydrogens: bool = False,
     *,
-    deduplicate_atom_sets: _AtomSetMode = False,
     deduplicate_bond_sets: bool = False,
 ) -> np.ndarray:
     """Build a 1-WL circular fingerprint for a molecular graph.
@@ -782,14 +747,8 @@ def circular_fingerprint(
         if false.
     :param include_hydrogens: Include hydrogen-centered environments. Hydrogens
         can belong to the environment of any center.
-    :param deduplicate_atom_sets: Group centers covering the same atom IDs
-        separately at each radius before folding. ``False`` keeps all occurrences.
-        ``True`` or ``"min"`` keeps the smallest identifier per group. ``"unique"``
-        keeps each distinct identifier once per group. ``"multiset"`` hashes all
-        identifiers in a group into one value, preserving multiplicities and
-        ignoring center order. A single center always keeps its identifier.
-    :param deduplicate_bond_sets: Apply ECFP duplicate structure removal instead
-        of atom-set grouping. Each nonempty set of covered bonds contributes the
+    :param deduplicate_bond_sets: Apply ECFP-style duplicate structure removal
+        before folding. Each nonempty set of covered bonds contributes the
         smallest unfolded identifier at its first radius only. Earlier radii
         are checked even with ``accumulate=False``. Radius zero is unchanged.
         Bonds to explicit hydrogens count even when H centers are excluded.
@@ -803,7 +762,6 @@ def circular_fingerprint(
         count=count,
         accumulate=accumulate,
         include_hydrogens=include_hydrogens,
-        deduplicate_atom_sets=deduplicate_atom_sets,
         deduplicate_bond_sets=deduplicate_bond_sets,
     )
 
@@ -816,15 +774,13 @@ def circular_stereo_fingerprint(
     accumulate: bool = True,
     include_hydrogens: bool = False,
     *,
-    deduplicate_atom_sets: _AtomSetMode = False,
     deduplicate_bond_sets: bool = False,
 ) -> np.ndarray:
     """Build a circular stereo fingerprint starting at bond radius one.
 
-    Options follow :func:`circular_fingerprint`. Before folding, choose either
-    per-radius atom-set grouping or ECFP-style bond-set deduplication across
-    radii. Both are off by default. Radius zero returns no identifiers or an
-    all-zero folded vector.
+    Options follow :func:`circular_fingerprint`. Set ``deduplicate_bond_sets=True``
+    to apply ECFP-style duplicate structure removal across radii before folding.
+    Radius zero returns no identifiers or an all-zero folded vector.
     """
     return _circular_fingerprint(
         graph,
@@ -835,6 +791,5 @@ def circular_stereo_fingerprint(
         count=count,
         accumulate=accumulate,
         include_hydrogens=include_hydrogens,
-        deduplicate_atom_sets=deduplicate_atom_sets,
         deduplicate_bond_sets=deduplicate_bond_sets,
     )

@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 from rdkit import Chem
 
 from stereomolgraph.algorithms.circular import (
@@ -52,103 +51,40 @@ def test_refinement_keeps_bond_stereo_when_all_atom_colors_are_distinct():
     assert color_refine_hash_smg(left) != color_refine_hash_smg(right)
 
 
-@pytest.fixture
-def three_membered_ring():
+def test_stereo_bond_sets_keep_each_ring_path_at_its_first_radius():
     graph = StereoMolGraph()
     for atom, element in [(42, "C"), (17, "O"), (12, "C")]:
         graph.add_atom(atom, element)
     graph.add_bond(42, 17)
     graph.add_bond(17, 12)
     graph.add_bond(12, 42)
-    return graph
 
-
-def test_ring_aggregates_different_roots_of_the_same_atom_set(three_membered_ring):
-    graph = three_membered_ring
-    raw = circular_fingerprint(graph, radius=1, n_bits=0, accumulate=False)
-    result = circular_fingerprint(graph, radius=1, n_bits=0, deduplicate_atom_sets=True)
-    np.testing.assert_array_equal(result, [6, 8, 6, raw.min()])
-
-    def layer(mode):
-        return circular_fingerprint(
-            graph, radius=1, n_bits=None, accumulate=False, deduplicate_atom_sets=mode
+    def layer(radius, deduplicate):
+        return circular_stereo_fingerprint(
+            graph,
+            radius=radius,
+            n_bits=None,
+            accumulate=False,
+            deduplicate_bond_sets=deduplicate,
         )
 
-    np.testing.assert_array_equal(layer("min"), [raw.min()])
-    np.testing.assert_array_equal(np.sort(layer("unique")), np.unique(raw))
-    assert layer("multiset").size == 1
-    with pytest.raises(ValueError, match="deduplicate_atom_sets"):
-        layer("unknown")
+    # Three distinct bond pairs at radius one, then one complete ring.
+    np.testing.assert_array_equal(layer(1, True), layer(1, False))
+    np.testing.assert_array_equal(layer(2, True), [layer(2, False).min()])
+    assert layer(3, True).size == 0
 
 
-def test_multiset_preserves_stereo_when_the_smallest_identifier_is_shared():
-    # All three ring carbons cover the molecule. Only the CHBr color changes.
-    left = _stereo_graph("Br[C@H]1CC1(F)F")
-    right = _stereo_graph("Br[C@@H]1CC1(F)F")
-
-    def fingerprint(graph, mode):
-        ids = circular_stereo_fingerprint(
-            graph, radius=2, n_bits=None, deduplicate_atom_sets=mode
-        )
-        return sorted(ids)
-
-    assert fingerprint(left, True) == fingerprint(right, True)
-    assert fingerprint(left, "multiset") != fingerprint(right, "multiset")
-
-
-@pytest.mark.parametrize("mode", [True, "multiset"])
-def test_stereo_keeps_distinct_occurrences_at_each_radius(mode):
-    graph = StereoMolGraph()
-    for atom, element in enumerate("COCO"):
-        graph.add_atom(atom, element)
-    graph.add_bond(0, 1)
-    graph.add_bond(2, 3)
-
-    # Two distinct C-O pairs each contribute once at radii one and two.
-    counts = circular_stereo_fingerprint(graph, radius=2, deduplicate_atom_sets=mode)
-    assert counts.sum() == 4
-    assert circular_stereo_fingerprint(graph, radius=2).sum() == 8
-
-
-def test_hydrogens_contribute_to_environments_even_when_excluded_as_centers():
+def test_hydrogens_contribute_to_bond_sets_even_when_excluded_as_centers():
     graph = StereoMolGraph()
     for atom, element in enumerate("HCC"):
         graph.add_atom(atom, element)
     graph.add_bond(0, 1)
     graph.add_bond(1, 2)
 
-    options = dict(n_bits=0, accumulate=False, deduplicate_atom_sets=True)
-    assert circular_stereo_fingerprint(graph, radius=1, **options).size == 2
-
-    # At radius two both carbon centers cover the whole graph.
-    raw = circular_stereo_fingerprint(
-        graph, radius=2, n_bits=0, accumulate=False, include_hydrogens=True
-    )
-    result = circular_stereo_fingerprint(graph, radius=2, **options)
-    np.testing.assert_array_equal(result, [raw[1:].min()])
-
     # The middle carbon already covered both bonds at radius one.
     options = dict(n_bits=0, accumulate=False, deduplicate_bond_sets=True)
     assert circular_stereo_fingerprint(graph, radius=1, **options).size == 2
     assert circular_stereo_fingerprint(graph, radius=2, **options).size == 0
-
-
-def test_stereo_bond_sets_keep_each_ring_path_at_its_first_radius(three_membered_ring):
-    def layer(radius, **options):
-        return circular_stereo_fingerprint(
-            three_membered_ring, radius=radius, n_bits=None, accumulate=False, **options
-        )
-
-    # All centers cover the same atoms at radius one, but different bond pairs.
-    assert layer(1, deduplicate_atom_sets=True).size == 1
-    np.testing.assert_array_equal(layer(1, deduplicate_bond_sets=True), layer(1))
-    # The entire ring first appears at radius two.
-    np.testing.assert_array_equal(
-        layer(2, deduplicate_bond_sets=True), [layer(2).min()]
-    )
-    assert layer(3, deduplicate_bond_sets=True).size == 0
-    with pytest.raises(ValueError, match="deduplicate"):
-        layer(1, deduplicate_atom_sets=True, deduplicate_bond_sets=True)
 
 
 def test_bond_sets_keep_separate_occurrences_and_radius_zero():
