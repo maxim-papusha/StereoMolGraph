@@ -5,6 +5,7 @@ from rdkit import Chem
 from stereomolgraph import StereoCondensedReactionGraph, StereoMolGraph
 from stereomolgraph.algorithms.circular import color_refine_smg
 from stereomolgraph.experimental import JSONHandler
+from stereomolgraph.graph2rdmol import stereo_condensed_reaction_graph_to_rdmol
 from stereomolgraph.graphs.crg import Change
 from stereomolgraph.stereodescriptors import Allene
 
@@ -39,15 +40,30 @@ def test_rdkit_allene_roundtrip(permutation, parity, generate_orders):
     assert not graph.bond_stereo
 
     output = graph.to_rdmol(generate_bond_orders=generate_orders)
+    assert output.GetAtomWithIdx(1).GetTotalNumHs() == 1
     Chem.SanitizeMol(output)
     atom = output.GetAtomWithIdx(center)
     assert atom.GetChiralTag() == Chem.ChiralType.CHI_ALLENE
     assert atom.GetUnsignedProp("_chiralPermutation") == (permutation or 0)
     assert all(b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds())
-    assert sum(end.GetTotalNumHs() for end in atom.GetNeighbors()) == 1
     if generate_orders:
         assert not any(a.GetNumRadicalElectrons() for a in output.GetAtoms())
     assert StereoMolGraph.from_rdmol(output).get_atom_stereo(center) == expected
+
+
+def test_untagged_allene_keeps_terminal_hydrogens():
+    mol = Chem.MolFromSmiles("FC=C=CF", sanitize=False)
+    graph = StereoMolGraph.from_rdmol(mol, resonance=False)
+    assert graph.get_atom_stereo(2) == Allene((2, 1, 3, 0, None, 4, None))
+    assert not graph.bond_stereo
+    mol = graph.to_rdmol()
+    Chem.SanitizeMol(mol)
+    assert all(end.GetTotalNumHs() == 1 for end in mol.GetAtomWithIdx(2).GetNeighbors())
+
+
+def test_allene_does_not_replace_a_radical_with_hydrogen():
+    with pytest.raises(ValueError, match="allene"):
+        _allene("F[C]=C=C(Br)I")
 
 
 def test_allene_json_roundtrip_after_relabeling():
@@ -64,6 +80,11 @@ def test_allene_json_roundtrip_after_relabeling():
 )
 def test_allene_aggregation_radius(smiles, first_chiral_radius):
     graph, center = _allene(smiles)
+    plain = graph.copy()
+    plain.delete_atom_stereo(center)
+    np.testing.assert_array_equal(
+        color_refine_smg(graph, 1), color_refine_smg(plain, 1)
+    )
     mirror = graph.enantiomer()
     np.testing.assert_array_equal(
         color_refine_smg(graph, first_chiral_radius - 1),
@@ -84,3 +105,12 @@ def test_allene_stereo_change():
     # Ring opening makes the combined colors unique before product parity appears.
     reaction.add_bond(1, 3, reaction=Change.BROKEN)
     assert hash(reaction.freeze()) != hash(reaction.enantiomer().freeze())
+
+
+def test_allene_ligand_replacement():
+    graph, center = _allene("FC(Cl)=C=C(Br)I.[Cl-]")
+    product = graph.relabel_atoms({2: 7, 7: 2})
+    reaction = StereoCondensedReactionGraph.from_graphs(graph, product)
+    mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)
+    assert mol.GetAtomWithIdx(1).GetDegree() == 4
+    assert mol.GetAtomWithIdx(center).GetChiralTag() == Chem.ChiralType.CHI_UNSPECIFIED

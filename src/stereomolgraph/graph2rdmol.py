@@ -74,7 +74,7 @@ def set_bond_orders(
         hydrogen = max(graph.atoms) + 1
         for axis in axes:
             for carbon in axis:
-                for _ in range(4 - len(valence_graph.neighbors[carbon])):
+                for _ in range(4 - len(valence_graph.bonded_to(carbon))):
                     valence_graph.add_atom(hydrogen, "H")
                     valence_graph.add_bond(carbon, hydrogen)
                     hydrogen += 1
@@ -250,6 +250,7 @@ def stereo_mol_graph_to_rdmol(
                 if end.GetDegree() == 2:
                     if generate_bond_orders:
                         end.SetNoImplicit(False)
+                        end.UpdatePropertyCache(strict=False)
                     else:
                         # Unspecified ligand bonds cannot imply the H count.
                         end.SetNumExplicitHs(1)
@@ -565,6 +566,15 @@ def stereo_condensed_reaction_graph_to_rdmol(
             ),
             None,
         )
+        if isinstance(atom_stereo, Allene):
+            # A reaction drawing can contain both leaving and entering ligands.
+            center, left, right, l1, l2, r1, r2 = atom_stereo.atoms
+            if (
+                ts_smg.bonded_to(center) != {left, right}
+                or ts_smg.bonded_to(left) != {center, l1, l2} - {None}
+                or ts_smg.bonded_to(right) != {center, r1, r2} - {None}
+            ):
+                continue
         if atom_stereo:
             ts_smg.set_atom_stereo(atom_stereo)
 
