@@ -13,7 +13,9 @@ from typing import (
     runtime_checkable,
 )
 
-from stereomolgraph.algorithms._hashing import stable_hash
+import numpy as np
+
+from stereomolgraph.algorithms.circular import _numpy_int_tuple_hash
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -277,8 +279,14 @@ class _StereoMixin(Generic[A, P]):
             )
         else:
             ordering = min(orderings)
-        parity = None if self.parity is None else abs(self.parity)
-        return stable_hash((parity, ordering))
+
+        # Atom IDs may be negative or larger than int64. Track missing slots
+        # separately and use the low 64 bits of each ID for the tuple hash.
+        parity = 2 if self.parity is None else abs(self.parity)
+        missing = sum(1 << i for i, atom in enumerate(ordering) if atom is None)
+        ids = [0 if atom is None else int(atom) % (1 << 64) for atom in ordering]
+        values = np.array([parity, missing, *ids], dtype=np.uint64)
+        return int(_numpy_int_tuple_hash(values.view(np.int64)))
 
 
 class Tetrahedral(

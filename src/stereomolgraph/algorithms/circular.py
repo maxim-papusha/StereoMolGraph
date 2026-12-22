@@ -6,8 +6,6 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
-from stereomolgraph.algorithms._hashing import stable_hash
-
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
     from typing import Literal, TypeVar
@@ -30,38 +28,26 @@ def _numpy_int_tuple_hash(
     arr: np.ndarray[tuple[int, ...], np.dtype[np.int64]],
     out: None | np.ndarray[tuple[Literal[1], ...], np.dtype[np.int64]] = None,
 ) -> np.ndarray:
-    """
-    Combine integer tuples using fixed-width NumPy arithmetic.
-
-    def tuple_hash(arr_slice):
-        h = 0x345678
-        mult = 1000003
-        length = len(arr_slice)
-        for i in range(1, length + 1):
-            h = (h ^ arr_slice[i-1]) * mult
-            mult += 82520 + 2 * (length - i)
-        return h + 97531
-    """
-    # overflow is an expected behavior in this case
+    """Hash integer tuples along the last axis using signed 64-bit arithmetic."""
     with np.errstate(over="ignore"):
-        arr_shape = arr.shape
-        length = arr_shape[-1]
-        if out is None:
-            output = np.full(arr_shape[:-1], 0x345678, dtype=np.int64)
-        else:
+        length = arr.shape[-1]
+        single = arr.ndim == 1
+        if out is not None:
             output = out
             output.fill(0x345678)
+        elif single:
+            output = np.int64(0x345678)
+        else:
+            output = np.full(arr.shape[:-1], 0x345678, dtype=np.int64)
 
-        n = 82518 + 2 * length
-        m = range(n, n - 2 * (length - 1), -2)
-        mults = itertools.accumulate(m, initial=1000003)
-
-        for idx, mult in enumerate(mults):
-            output ^= arr[..., idx]
+        mult = 1000003
+        for idx in range(length):
+            output ^= arr[idx] if single else arr[..., idx]
             output *= mult
+            mult += 82518 + 2 * (length - idx)
 
         output += 97531
-        return output
+        return np.asarray(output)
 
 
 def numpy_int_multiset_hash(
@@ -82,8 +68,8 @@ def label_hash(
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     """Generate initial atom labels with isotope mass numbers by default.
 
-    Pass ("atom_type",) for element-only labels. Custom attributes can use
-    JSON values, enums, NumPy scalars, bytes, or frozensets.
+    Pass ("atom_type",) for element-only labels. Custom attributes must be
+    signed 64-bit integers. Missing values are distinct from zero.
     """
     labels = frozenset(atom_labels)
     if labels == {"atom_type"}:
@@ -94,13 +80,18 @@ def label_hash(
         masses = np.asarray(mg.isotopes, dtype=np.int64)
         return elements + 127 * masses
 
-    return np.array(
-        [
-            stable_hash({attr: mg.get_atom_attribute(atom, attr) for attr in labels})
-            for atom in mg.atoms
-        ],
-        dtype=np.int64,
-    )
+    # Pair each value with a presence flag so no integer is reserved for None.
+    values = np.zeros((mg.n_atoms, 2 * len(labels)), dtype=np.int64)
+    for column, name in enumerate(sorted(labels)):
+        for row, atom in enumerate(mg.atoms):
+            value = mg.get_atom_attribute(atom, name)
+            if value is None:
+                continue
+            if not isinstance(value, (int, np.integer)):
+                raise TypeError(f"Atom label {name!r} must be an integer")
+            values[row, 2 * column] = 1
+            values[row, 2 * column + 1] = int(value)
+    return _numpy_int_tuple_hash(values)
 
 
 def circular_generator(
@@ -431,13 +422,7 @@ def _reaction_generator(
     max_iter: int | None = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
     if atom_labels is None:
-        if any(
-            graph.get_atom_attribute(atom, "reaction") is not None
-            for atom in graph.atoms
-        ):
-            atom_labels = label_hash(graph, ("atom_type", "isotope", "reaction"))
-        else:
-            atom_labels = label_hash(graph)
+        atom_labels = label_hash(graph)
 
     if hasattr(graph, "atom_stereo_changes") and hasattr(graph, "bond_stereo_changes"):
         ts = cast("StereoCondensedReactionGraph", graph).ts(

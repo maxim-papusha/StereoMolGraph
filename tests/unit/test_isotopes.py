@@ -17,6 +17,7 @@ from stereomolgraph import (
 from stereomolgraph.algorithms.circular import (
     circular_fingerprint,
     circular_stereo_fingerprint,
+    label_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 
@@ -105,19 +106,30 @@ def test_subgraph_matching_requires_isotopes_with_custom_labels():
     assert list(mappings) == [{0: 10}]
 
 
+def test_custom_atom_labels_require_integers_and_distinguish_missing_values():
+    graph = MolGraph()
+    graph.add_atom(0, "C", charge=np.int64(0))
+    graph.add_atom(1, "C")
+    labels = label_hash(graph, ("charge",))
+    assert labels[0] != labels[1]
+
+    graph.set_atom_attribute(1, "charge", "0")
+    with pytest.raises(TypeError, match="charge.*integer"):
+        label_hash(graph, ("charge",))
+
+
 def test_invariant_hashes_are_independent_of_python_hash_seed():
     script = """
 from stereomolgraph import CondensedReactionGraph
 from stereomolgraph.algorithms.circular import label_hash
-from stereomolgraph.graphs.crg import Change
 from stereomolgraph.stereodescriptors import PlanarBond, Tetrahedral
 
 graph = CondensedReactionGraph()
-graph.add_atom(0, "C", isotope=13, reaction=Change.FORMED)
-graph.add_atom(1, "H", isotope=2, labels=frozenset({"left", "right"}))
+graph.add_atom(0, "C", isotope=13, charge=-1)
+graph.add_atom(1, "H", isotope=2)
 graph.add_formed_bond(0, 1)
-labels = label_hash(graph, ("labels", "isotope", "atom_type"))
-assert labels.tolist() == label_hash(graph, ("atom_type", "isotope", "labels")).tolist()
+labels = label_hash(graph, ("charge", "isotope", "atom_type"))
+assert labels.tolist() == label_hash(graph, ("atom_type", "isotope", "charge")).tolist()
 print(labels, hash(graph.freeze()))
 print(hash(Tetrahedral((0, 1, None, 2, 3), 1)))
 print(hash(PlanarBond((0, None, 1, 2, 3, None), 0)))
