@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, NamedTuple, TypeAlias
+from typing import TYPE_CHECKING, NamedTuple
+
+from stereomolgraph.algorithms.circular import label_hash
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator
@@ -22,9 +24,6 @@ if TYPE_CHECKING:
 
     KT = TypeVar("KT", bound=Hashable, covariant=True)
     VT = TypeVar("VT", bound=Hashable, covariant=True)
-
-
-_AtomLabel: TypeAlias = tuple[int, int, int]
 
 
 class _Parameters(NamedTuple):
@@ -48,11 +47,11 @@ class _Parameters(NamedTuple):
     g1_nbrhd: Mapping[AtomId, frozenset[AtomId]]
     g2_nbrhd: Mapping[AtomId, frozenset[AtomId]]
     # atomid: label
-    g1_labels: Mapping[AtomId, _AtomLabel]
-    g2_labels: Mapping[AtomId, _AtomLabel]
+    g1_labels: Mapping[AtomId, np.int64]
+    g2_labels: Mapping[AtomId, np.int64]
     # label: set of atomids
-    nodes_of_g1Labels: Mapping[_AtomLabel, set[AtomId]]
-    nodes_of_g2Labels: Mapping[_AtomLabel, set[AtomId]]
+    nodes_of_g1Labels: Mapping[np.int64, set[AtomId]]
+    nodes_of_g2Labels: Mapping[np.int64, set[AtomId]]
     # degree: set of atomids
     g1_degree: Mapping[AtomId, int]
     g2_nodes_of_degree: Mapping[int, set[AtomId]]
@@ -144,20 +143,6 @@ def _bfs_layers(
         current_layer = next_layer
 
 
-def _atom_labels(
-    graph: MolGraph, colors: np.ndarray | None
-) -> dict[AtomId, _AtomLabel]:
-    """Keep element and isotope exact even if refinement colors collide."""
-    return {
-        atom: (
-            graph.get_atom_type(atom),
-            graph.get_atom_isotope(atom),
-            0 if colors is None else int(colors[i]),
-        )
-        for i, atom in enumerate(graph.atoms)
-    }
-
-
 def _sanity_check_and_init(
     g1: StereoMolGraph | MolGraph,
     g2: StereoMolGraph | MolGraph,
@@ -193,9 +178,10 @@ def _sanity_check_and_init(
             "Do not use subgraph isomorphism in this case."
         )
 
-    g1_colors, g2_colors = atom_labels if atom_labels is not None else (None, None)
-    g1_labels = _atom_labels(g1, g1_colors)
-    g2_labels = _atom_labels(g2, g2_colors)
+    if atom_labels is None:
+        atom_labels = label_hash(g1), label_hash(g2)
+    g1_labels = dict(zip(g1.atoms, atom_labels[0], strict=True))
+    g2_labels = dict(zip(g2.atoms, atom_labels[1], strict=True))
 
     g1_labels_counter = Counter(g1_labels.values())
     g2_labels_counter = Counter(g2_labels.values())
@@ -313,9 +299,8 @@ def vf2pp_all_isomorphisms(
 
     :param g1: First graph
     :param g2: Second graph
-    :param atom_labels: Optional graph-ordered label arrays for both graphs.
-                        Labels default to element and isotope. Supplied labels
-                        must match alongside element and isotope.
+    :param atom_labels: Optional labels in each graph's atom order. Supplied
+                        labels replace the default element and isotope labels.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
@@ -417,10 +402,10 @@ def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters)
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
     _, _, frontier1, external1, frontier2, external2 = state
 
-    t1_labels: list[_AtomLabel] = []
-    t2_labels: list[_AtomLabel] = []
-    t1_tilde_labels: list[_AtomLabel] = []
-    t2_tilde_labels: list[_AtomLabel] = []
+    t1_labels: list[np.int64] = []
+    t2_labels: list[np.int64] = []
+    t1_tilde_labels: list[np.int64] = []
+    t2_tilde_labels: list[np.int64] = []
 
     for n in g1_nbrhd[u]:
         if n in external1:

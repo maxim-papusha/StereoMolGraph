@@ -91,19 +91,22 @@ def test_fingerprints_preserve_central_and_neighbor_isotopes(fingerprint):
     assert not np.array_equal(fingerprint(graph, radius=1, accumulate=False), original)
 
 
-def test_subgraph_matching_requires_isotopes_with_custom_labels():
+def test_custom_labels_override_element_and_isotope_in_subgraph_matching():
     query = MolGraph()
     query.add_atom(0, "H", isotope=2)
     target = MolGraph()
-    target.add_atom(10, "H")
+    target.add_atom(10, "H", isotope=2)
     target.add_atom(11, "H")
-    target.add_bond(10, 11)
-    labels = (np.zeros(1, dtype=np.int64), np.zeros(2, dtype=np.int64))
+    target.add_atom(12, "O")
+    target.add_bond(10, 12)
+    target.add_bond(11, 12)
 
-    assert not list(vf2pp_all_isomorphisms(query, target, labels, subgraph=True))
-    target.set_atom_attribute(10, "isotope", 2)
-    mappings = vf2pp_all_isomorphisms(query, target, labels, subgraph=True)
+    mappings = vf2pp_all_isomorphisms(query, target, subgraph=True)
     assert list(mappings) == [{0: 10}]
+
+    labels = (np.array([0]), np.array([1, 0, 0]))
+    mappings = vf2pp_all_isomorphisms(query, target, labels, subgraph=True)
+    assert {mapping[0] for mapping in mappings} == {11, 12}
 
 
 def test_custom_atom_labels_require_integers_and_distinguish_missing_values():
