@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from itertools import repeat
 from typing import TYPE_CHECKING, NamedTuple, TypeAlias
 
 if TYPE_CHECKING:
@@ -145,6 +144,20 @@ def _bfs_layers(
         current_layer = next_layer
 
 
+def _atom_labels(
+    graph: MolGraph, colors: np.ndarray | None
+) -> dict[AtomId, _AtomLabel]:
+    """Keep element and isotope exact even if refinement colors collide."""
+    return {
+        atom: (
+            graph.get_atom_type(atom),
+            graph.get_atom_isotope(atom),
+            0 if colors is None else int(colors[i]),
+        )
+        for i, atom in enumerate(graph.atoms)
+    }
+
+
 def _sanity_check_and_init(
     g1: StereoMolGraph | MolGraph,
     g2: StereoMolGraph | MolGraph,
@@ -180,23 +193,9 @@ def _sanity_check_and_init(
             "Do not use subgraph isomorphism in this case."
         )
 
-    g1_colors, g2_colors = (
-        (repeat(0, len(g1)), repeat(0, len(g2))) if atom_labels is None else atom_labels
-    )
-
-    # Match atomic identity exactly before comparing optional refinement colors.
-    g1_labels = {
-        atom: (element, isotope, int(color))
-        for atom, element, isotope, color in zip(
-            g1.atoms, g1.atom_types, g1.isotopes, g1_colors, strict=True
-        )
-    }
-    g2_labels = {
-        atom: (element, isotope, int(color))
-        for atom, element, isotope, color in zip(
-            g2.atoms, g2.atom_types, g2.isotopes, g2_colors, strict=True
-        )
-    }
+    g1_colors, g2_colors = atom_labels if atom_labels is not None else (None, None)
+    g1_labels = _atom_labels(g1, g1_colors)
+    g2_labels = _atom_labels(g2, g2_colors)
 
     g1_labels_counter = Counter(g1_labels.values())
     g2_labels_counter = Counter(g2_labels.values())

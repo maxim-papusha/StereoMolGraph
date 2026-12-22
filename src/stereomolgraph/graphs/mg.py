@@ -70,27 +70,6 @@ class MolGraph:
             self._bond_attrs = {}
         self._frozen = frozen
 
-    def __setstate__(
-        self, state: tuple[dict[str, Any] | None, dict[str, Any]] | dict[str, Any]
-    ) -> None:
-        """Restore graph data and rebuild derived caches when needed."""
-        if isinstance(state, tuple):
-            instance_attrs, slot_attrs = state
-            if instance_attrs is not None:
-                self.__dict__.update(instance_attrs)
-            for name, value in slot_attrs.items():
-                setattr(self, name, value)
-        else:
-            self.__dict__.update(state)
-
-        # Older graphs used defaultdicts that could insert missing atoms or bonds.
-        if isinstance(self._atom_attrs, defaultdict):
-            self._atom_attrs = dict(self._atom_attrs)
-        if isinstance(self._bond_attrs, defaultdict):
-            self._bond_attrs = dict(self._bond_attrs)
-        self._hash_cache = None
-        self._color_cache = None
-
     def _compute_colors(self) -> np.ndarray:
         """Compute the color refinement array. Override in subclasses."""
         return color_refine_mg(self)
@@ -166,14 +145,6 @@ class MolGraph:
 
         :return: self (for chaining)
         """
-        if not self._frozen:
-            # Detach attribute dictionaries exposed while the graph was mutable.
-            self._atom_attrs = {
-                atom: attrs.copy() for atom, attrs in self._atom_attrs.items()
-            }
-            self._bond_attrs = {
-                bond: attrs.copy() for bond, attrs in self._bond_attrs.items()
-            }
         self._frozen = True
         self._hash_cache = None  # recomputed lazily in __hash__
         self._color_cache = None  # recomputed lazily
@@ -196,22 +167,15 @@ class MolGraph:
 
     @property
     def isotopes(self) -> tuple[int, ...]:
-        """Isotope mass numbers in atom order; 0 means unspecified."""
+        """Isotope mass numbers in atom order, with 0 for unspecified isotopes."""
         return tuple(attrs.get("isotope", 0) for attrs in self._atom_attrs.values())
 
     @property
     def atoms_with_attributes(self) -> Mapping[AtomId, Mapping[str, Any]]:
-        """
-        :return: All atoms with their attributes, read-only on a frozen graph.
-        """
-        if self._frozen:
-            return MappingProxyType(
-                {
-                    atom: MappingProxyType(attrs)
-                    for atom, attrs in self._atom_attrs.items()
-                }
-            )
-        return MappingProxyType(self._atom_attrs)
+        """Read-only atom attributes. Use set_atom_attribute to edit them."""
+        return MappingProxyType(
+            {atom: MappingProxyType(attrs) for atom, attrs in self._atom_attrs.items()}
+        )
 
     @property
     def bonds(self) -> Collection[Bond]:
@@ -222,17 +186,10 @@ class MolGraph:
 
     @property
     def bonds_with_attributes(self) -> Mapping[Bond, Mapping[str, Any]]:
-        """
-        :return: All bonds with their attributes, read-only on a frozen graph.
-        """
-        if self._frozen:
-            return MappingProxyType(
-                {
-                    bond: MappingProxyType(attrs)
-                    for bond, attrs in self._bond_attrs.items()
-                }
-            )
-        return MappingProxyType(self._bond_attrs)
+        """Read-only bond attributes. Use set_bond_attribute to edit them."""
+        return MappingProxyType(
+            {bond: MappingProxyType(attrs) for bond, attrs in self._bond_attrs.items()}
+        )
 
     @property
     def neighbors(self) -> Mapping[AtomId, frozenset[AtomId]]:
@@ -259,13 +216,13 @@ class MolGraph:
 
     @staticmethod
     def _validate_isotope(isotope: int) -> int:
-        """Validate an isotope mass number."""
+        """Check that the mass number fits RDKit's unsigned 16-bit field."""
         if (
             not isinstance(isotope, Integral)
             or isinstance(isotope, bool)
-            or not 0 <= isotope < 2**31
+            or not 0 <= isotope <= 65535
         ):
-            raise ValueError("isotope must be a non-negative integer below 2**31")
+            raise ValueError("isotope must be an integer between 0 and 65535")
         return int(isotope)
 
     def add_atom(
@@ -275,10 +232,7 @@ class MolGraph:
         isotope: int = 0,
         **attr: Any,
     ):
-        """Add an atom; isotope=0 indicates unspecified isotope composition.
-
-        Unspecified isotopes are not stored to preserve existing attributes.
-        """
+        """Add an atom with an optional isotope mass number (0 if unspecified)."""
         self._check_mutable()
         isotope = self._validate_isotope(isotope)
         attrs = {"atom_type": PERIODIC_TABLE[atom_type], **attr}
@@ -327,10 +281,7 @@ class MolGraph:
 
         :raises KeyError: Atom not in graph.
         """
-        attrs = self._atom_attrs.get(atom)
-        if attrs is None:
-            raise KeyError(atom)
-        return attrs.get("isotope", 0)
+        return self._atom_attrs[atom].get("isotope", 0)
 
     def set_atom_attribute(self, atom: AtomId, attr: str, value: Any):
         """
@@ -345,9 +296,7 @@ class MolGraph:
                             type Element
         """
         self._check_mutable()
-        attrs = self._atom_attrs.get(atom)
-        if attrs is None:
-            raise KeyError(atom)
+        attrs = self._atom_attrs[atom]
         if attr == "atom_type":
             try:
                 value = PERIODIC_TABLE[value]
@@ -357,12 +306,10 @@ class MolGraph:
                     f"{self.__class__.__name__}"
                 )
         elif attr == "isotope":
-            isotope = self._validate_isotope(value)
-            if isotope:
-                attrs["isotope"] = isotope
-            else:
+            value = self._validate_isotope(value)
+            if not value:
                 attrs.pop("isotope", None)
-            return
+                return
         attrs[attr] = value
 
     def delete_atom_attribute(self, atom: AtomId, attr: str):
@@ -621,10 +568,8 @@ class MolGraph:
             for atom, attrs in self._atom_attrs.items()
         }
         neighbors = {
-            mapping.get(atom, atom): {
-                mapping.get(n, n) for n in self._neighbors.get(atom, ())
-            }
-            for atom in self.atoms
+            mapping.get(atom, atom): {mapping.get(n, n) for n in neighbors}
+            for atom, neighbors in self._neighbors.items()
         }
 
         bond_attrs = {

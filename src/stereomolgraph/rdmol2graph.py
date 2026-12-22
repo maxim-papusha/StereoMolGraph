@@ -34,9 +34,7 @@ def mol_graph_from_rdmol(
 
     for atom in rdmol.GetAtoms():
         graph.add_atom(
-            id_atom_map[atom.GetIdx()],
-            atom.GetSymbol(),
-            isotope=atom.GetIsotope(),
+            id_atom_map[atom.GetIdx()], atom.GetSymbol(), isotope=atom.GetIsotope()
         )
 
     for bond in rdmol.GetBonds():
@@ -182,9 +180,7 @@ class RDMol2StereoMolGraph:
 
         for atom in rdmol.GetAtoms():
             graph.add_atom(
-                id_atom_map[atom.GetIdx()],
-                atom.GetSymbol(),
-                isotope=atom.GetIsotope(),
+                id_atom_map[atom.GetIdx()], atom.GetSymbol(), isotope=atom.GetIsotope()
             )
 
         for bond in rdmol.GetBonds():
@@ -360,7 +356,6 @@ class RDMol2StereoMolGraph:
                     other_end,
                 )
                 bond_atoms = tuple(id_atom_map.get(a) for a in bond_atoms_idx)
-                assert len(bond_atoms) == 6
                 bond_stereo = PlanarBond(bond_atoms, 0)
 
             elif bond.GetBondType() == Chem.rdchem.BondType.AROMATIC or (

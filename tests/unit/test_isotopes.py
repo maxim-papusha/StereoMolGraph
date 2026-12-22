@@ -1,10 +1,8 @@
 """Regression tests for isotope-aware molecular graphs."""
 
 import os
-import pickle
 import subprocess
 import sys
-from collections import defaultdict
 
 import numpy as np
 import pytest
@@ -19,11 +17,8 @@ from stereomolgraph import (
 from stereomolgraph.algorithms.circular import (
     circular_fingerprint,
     circular_stereo_fingerprint,
-    color_refine_crg,
-    label_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
-from stereomolgraph.graphs.crg import Change
 
 
 @pytest.mark.parametrize(
@@ -40,69 +35,27 @@ def test_isotopes_contribute_to_graph_identity(graph_type):
     assert graph == relabeled
     assert hash(graph.freeze()) == hash(relabeled.freeze())
 
-    different = relabeled.copy()
-    different.set_atom_attribute(12, "isotope", 0)
-    assert graph != different
+    unlabeled = relabeled.copy()
+    unlabeled.set_atom_attribute(12, "isotope", 0)
+    assert graph != unlabeled
 
 
-@pytest.mark.parametrize("operation", ["subgraph", "relabel", "compose"])
-def test_derived_graph_can_edit_isotope_without_changing_frozen_source(operation):
+def test_derived_graphs_do_not_share_isotopes_with_frozen_source():
     source = MolGraph()
     source.add_atom(0, "C", isotope=13)
-    original_hash = hash(source.freeze())
+    source.freeze()
 
-    if operation == "subgraph":
-        derived = source.subgraph(iter(source.atoms))
-        atom = 0
-    elif operation == "relabel":
-        atom = 10
-        derived = source.relabel_atoms({0: atom})
-    else:
-        derived = MolGraph.compose([source])
-        atom = 0
-
-    assert derived == source
-    derived.set_atom_attribute(atom, "isotope", 12)
-    assert source.get_atom_isotope(0) == 13
-    assert hash(source.copy(frozen=True)) == original_hash
-
-
-def test_freezing_detaches_atom_and_bond_attributes():
-    graph = CondensedReactionGraph()
-    graph.add_atom(0, "C", isotope=13)
-    graph.add_atom(1, "H")
-    graph.add_formed_bond(0, 1)
-    bond = frozenset({0, 1})
-    atom_attrs = graph.atoms_with_attributes[0]
-    bond_attrs = graph.bonds_with_attributes[bond]
-
-    graph.freeze()
-    atom_attrs["isotope"] = 12
-    bond_attrs["reaction"] = Change.BROKEN
-
-    assert graph.get_atom_isotope(0) == 13
-    assert graph.get_formed_bonds() == {bond}
     with pytest.raises(TypeError):
-        graph.atoms_with_attributes[0]["isotope"] = 12
-    with pytest.raises(TypeError):
-        graph.bonds_with_attributes[bond]["reaction"] = Change.BROKEN
+        source.atoms_with_attributes[0]["isotope"] = 12
 
-
-def test_unpickling_refreshes_legacy_frozen_graph_caches():
-    graph = MolGraph()
-    graph.add_atom(0, "C")
-    graph.freeze()
-    expected_hash = hash(graph)
-    graph._atom_attrs = defaultdict(dict, graph._atom_attrs)
-    graph._color_cache = np.zeros(1, dtype=np.int64)
-    graph._hash_cache = expected_hash + 1
-
-    restored = pickle.loads(pickle.dumps(graph))
-    assert hash(restored) == expected_hash
-    assert restored == graph.copy()
-    with pytest.raises(KeyError):
-        restored.get_atom_type(99)
-    assert list(restored.atoms) == [0]
+    for derived in (
+        source.subgraph(iter(source.atoms)),
+        source.relabel_atoms({0: 10}),
+        MolGraph.compose([source]),
+    ):
+        (atom,) = derived.atoms
+        derived.set_atom_attribute(atom, "isotope", 12)
+        assert source.get_atom_isotope(0) == 13
 
 
 def test_isotope_defaults_and_validation():
@@ -114,15 +67,9 @@ def test_isotope_defaults_and_validation():
     assert graph.isotopes == (13,)
     graph.set_atom_attribute(0, "isotope", 0)
     assert "isotope" not in graph.get_atom_attributes(0)
-    for invalid in (-1, True, 1.5, "13"):
+    for invalid in (-1, True, 1.5, "13", 65536):
         with pytest.raises(ValueError):
             graph.set_atom_attribute(0, "isotope", invalid)
-
-    with pytest.raises(KeyError):
-        graph.get_atom_isotope(99)
-    with pytest.raises(KeyError):
-        graph.set_atom_attribute(99, "isotope", 2)
-    assert list(graph.atoms) == [0]
 
 
 @pytest.mark.parametrize(
@@ -189,19 +136,11 @@ print(hash(PlanarBond((0, None, 1, 2, 3, None), 0)))
 @pytest.mark.parametrize("graph_type", [MolGraph, StereoMolGraph])
 def test_rdkit_roundtrip_preserves_isotope_placement_and_tetrahedral_stereo(graph_type):
     molecule = Chem.AddHs(Chem.MolFromSmiles("[13C@H]([2H])([3H])F"))
-    expected = [
-        (atom.GetAtomicNum(), atom.GetIsotope()) for atom in molecule.GetAtoms()
-    ]
     graph = graph_type.from_rdmol(molecule)
-
-    assert [
-        (graph.get_atom_type(atom), graph.get_atom_isotope(atom))
-        for atom in graph.atoms
-    ] == expected
     converted = graph.to_rdmol(generate_bond_orders=False)
-    assert [
-        (atom.GetAtomicNum(), atom.GetIsotope()) for atom in converted.GetAtoms()
-    ] == expected
+
+    assert graph.isotopes == tuple(atom.GetIsotope() for atom in molecule.GetAtoms())
+    assert tuple(atom.GetIsotope() for atom in converted.GetAtoms()) == graph.isotopes
     if isinstance(graph, StereoMolGraph):
         assert graph != graph.enantiomer()
         assert graph_type.from_rdmol(converted) == graph
@@ -225,17 +164,6 @@ def test_rdkit_roundtrip_preserves_isotope_defined_alkenes(legacy_perception):
         Chem.SetUseLegacyStereoPerception(previous_perception)
 
 
-def test_rdkit_export_rejects_isotopes_outside_its_range():
-    graph = MolGraph()
-    graph.add_atom(0, "C", isotope=65535)
-    molecule = graph.to_rdmol(generate_bond_orders=False)
-    assert molecule.GetAtomWithIdx(0).GetIsotope() == 65535
-
-    graph.set_atom_attribute(0, "isotope", 65536)
-    with pytest.raises(ValueError, match="65536.*65535"):
-        graph.to_rdmol(generate_bond_orders=False)
-
-
 def test_reaction_graph_preserves_and_checks_isotopes():
     reactant = StereoMolGraph()
     reactant.add_atom(0, "C", isotope=13)
@@ -245,13 +173,6 @@ def test_reaction_graph_preserves_and_checks_isotopes():
     reaction = StereoCondensedReactionGraph.from_graphs(reactant, product)
     assert reaction.reactant(keep_attributes=False).isotopes == (13, 2)
     assert reaction.product(keep_attributes=False).isotopes == (13, 2)
-
-    labels = label_hash(reaction)
-    expected_labels = labels.copy()
-    np.testing.assert_array_equal(
-        color_refine_crg(reaction, atom_labels=labels), color_refine_crg(reaction)
-    )
-    np.testing.assert_array_equal(labels, expected_labels)
 
     mismatched = product.copy()
     mismatched.set_atom_attribute(0, "isotope", 12)

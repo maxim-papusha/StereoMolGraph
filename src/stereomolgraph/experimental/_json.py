@@ -43,65 +43,29 @@ STEREO_CLASSES: dict[str, type] = {
 class JSONHandler:
     """Serialize and deserialize StereoMolGraph-related graphs to JSON.
 
-    Optional atom and bond attributes, including isotopes, use JSON values.
-    The "Atom Attributes" and "Bond Attributes" sections store pairs of an
-    atom ID or bond endpoints and an attribute object. Atom types and bond
-    changes in reaction graphs are encoded with the graph topology.
-    Deserialization also accepts the earlier "Isotopes" section.
+    Atom and bond attributes pair an atom ID or bond endpoints with a JSON
+    object. Elements and reaction bond changes are stored in the topology.
     """
-
-    @staticmethod
-    def _attribute_atom_id(atom_id: int | str) -> int:
-        if type(atom_id) not in (int, str):
-            raise ValueError(f"Invalid atom ID in attribute section: {atom_id!r}")
-        return int(atom_id)
 
     @staticmethod
     def as_dict(graph: MolGraph) -> dict[str, Any]:
         graph_type = type(graph).__name__
 
-        atoms = []
-        atom_attributes = []
+        data: dict[str, Any] = {"Atoms": [], "Bonds": []}
         for atom in sorted(graph.atoms):
             attrs = dict(graph.get_atom_attributes(atom))
-            atoms.append((atom, SYMBOLS[attrs.pop("atom_type")]))
+            data["Atoms"].append((atom, SYMBOLS[attrs.pop("atom_type")]))
             if attrs:
-                atom_attributes.append((atom, attrs))
-        data: dict[str, Any] = {"Atoms": atoms}
-        if atom_attributes:
-            data["Atom Attributes"] = atom_attributes
+                data.setdefault("Atom Attributes", []).append((atom, attrs))
 
         reaction_graph = isinstance(graph, CondensedReactionGraph)
-        bond_attributes = []
-        for bond, attrs in graph.bonds_with_attributes.items():
-            extra_attrs = dict(attrs)
-            if reaction_graph:
-                extra_attrs.pop("reaction", None)
-            if extra_attrs:
-                bond_attributes.append((sorted(bond), extra_attrs))
-        if bond_attributes:
-            data["Bond Attributes"] = sorted(bond_attributes)
-
-        if isinstance(graph, CondensedReactionGraph):
-            formed_bonds = graph.get_formed_bonds()
-            broken_bonds = graph.get_broken_bonds()
-            fleeting_bonds = graph.get_fleeting_bonds()
-            formed_or_broken_bonds = formed_bonds | broken_bonds
-
-            # Keep fleeting bonds here so older readers still see their topology.
-            bonds_dict = sorted(
-                sorted(bond)
-                for bond in graph.bonds
-                if bond not in formed_or_broken_bonds
-            )
-            data["Bonds"] = bonds_dict
-            data["Formed Bonds"] = sorted(tuple(sorted(bond)) for bond in formed_bonds)
-            data["Broken Bonds"] = sorted(tuple(sorted(bond)) for bond in broken_bonds)
-            if fleeting_bonds:
-                data["Fleeting Bonds"] = sorted(sorted(bond) for bond in fleeting_bonds)
-        else:
-            bonds_dict = sorted(tuple(sorted(bond)) for bond in graph.bonds)
-            data["Bonds"] = bonds_dict
+        for bond in sorted(sorted(bond) for bond in graph.bonds):
+            attrs = dict(graph.get_bond_attributes(*bond))
+            change = attrs.pop("reaction", None) if reaction_graph else None
+            section = f"{change.name.title()} Bonds" if change else "Bonds"
+            data.setdefault(section, []).append(bond)
+            if attrs:
+                data.setdefault("Bond Attributes", []).append((bond, attrs))
 
         if isinstance(graph, StereoMolGraph):
             atom_stereos: dict[Any, Any] = {}
@@ -184,19 +148,8 @@ class JSONHandler:
 
         graph = graph_cls()
 
-        isotopes: dict[int, int] = {}
-        for atom_id, mass in graph_payload.get("Isotopes", []):
-            atom = cls._attribute_atom_id(atom_id)
-            if atom in isotopes:
-                raise ValueError(f"Duplicate isotope entry for atom {atom}")
-            isotopes[atom] = mass
         for atom_id, atom_type in graph_payload.get("Atoms", []):
-            atom = int(atom_id)
-            graph.add_atom(atom, atom_type, isotope=isotopes.get(atom, 0))
-        if unknown_atoms := isotopes.keys() - graph.atoms:
-            raise ValueError(
-                f"Isotope entries reference unknown atoms {sorted(unknown_atoms)}"
-            )
+            graph.add_atom(int(atom_id), atom_type)
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))
@@ -209,19 +162,13 @@ class JSONHandler:
             for bond_entry in graph_payload.get("Fleeting Bonds", []):
                 graph.add_fleeting_bond(*map(int, bond_entry))
 
-        for atom_id, attrs in graph_payload.get("Atom Attributes", []):
-            atom = cls._attribute_atom_id(atom_id)
+        for atom, attrs in graph_payload.get("Atom Attributes", []):
             if "atom_type" in attrs:
                 raise ValueError("Atom types belong in the Atoms section")
-            if "isotope" in attrs:
-                if atom in isotopes:
-                    raise ValueError(f"Duplicate isotope entry for atom {atom}")
-                isotopes[atom] = attrs["isotope"]
             for name, value in attrs.items():
                 graph.set_atom_attribute(atom, name, value)
 
-        for bond_entry, attrs in graph_payload.get("Bond Attributes", []):
-            atom1, atom2 = map(cls._attribute_atom_id, bond_entry)
+        for (atom1, atom2), attrs in graph_payload.get("Bond Attributes", []):
             for name, value in attrs.items():
                 graph.set_bond_attribute(atom1, atom2, name, value)
 

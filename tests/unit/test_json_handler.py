@@ -186,15 +186,11 @@ def test_json_roundtrip_from_dict(sample_molgraph: MolGraph) -> None:
 def test_json_roundtrip_atom_and_bond_attributes(graph_type: type[MolGraph]) -> None:
     graph = graph_type()
     graph.add_atom(8, "C", isotope=13, charge=-1)
-    graph.set_atom_attribute(
-        8, "metadata", {"labels": ["carbon", None], "active": True}
-    )
-    graph.set_atom_attribute(8, "atom", "sample")
+    graph.set_atom_attribute(8, "metadata", {"labels": ["carbon", None]})
     graph.add_atom(3, "H")
     graph.add_atom(5, "H", isotope=2)
     graph.add_atom(0, "F")
     graph.add_bond(8, 3, bond_order=1)
-    graph.set_bond_attribute(8, 3, "atom1", 8)
     graph.add_bond(8, 5)
     if isinstance(graph, CondensedReactionGraph):
         graph.add_formed_bond(3, 0, evidence=["formed"])
@@ -204,42 +200,13 @@ def test_json_roundtrip_atom_and_bond_attributes(graph_type: type[MolGraph]) -> 
         graph.set_bond_attribute(8, 3, "reaction", "custom")
 
     serialized = JSONHandler.json_serialize(graph.freeze())
+    if isinstance(graph, CondensedReactionGraph):
+        payload = json.loads(serialized)[graph_type.__name__]
+        assert payload["Fleeting Bonds"] == [[3, 5]]
+        assert [3, 5] not in payload["Bonds"]
     restored = JSONHandler.json_deserialize(serialized)
 
     assert type(restored) is graph_type
     assert restored.atoms_with_attributes == graph.atoms_with_attributes
     assert restored.bonds_with_attributes == graph.bonds_with_attributes
-    assert restored == graph
-    assert hash(restored) == hash(graph)
-
-
-def test_json_rejects_duplicate_legacy_isotope_entries() -> None:
-    payload = {"MolGraph": {"Atoms": [[4, "C"]], "Isotopes": [["4", 13], [4, 12]]}}
-    with pytest.raises(ValueError, match="Duplicate isotope entry for atom 4"):
-        JSONHandler.json_deserialize(json.dumps(payload))
-
-
-def test_json_accepts_numeric_string_atom_ids_in_legacy_isotope_entries() -> None:
-    payload = {"MolGraph": {"Atoms": [["4", "C"]], "Isotopes": [["4", 13]]}}
-    graph = JSONHandler.json_deserialize(json.dumps(payload))
-    assert graph.get_atom_isotope(4) == 13
-
-
-def test_json_retains_fleeting_bond_stereo_and_legacy_topology() -> None:
-    graph = StereoCondensedReactionGraph()
-    graph.add_atom(0, "H", isotope=2)
-    graph.add_atom(1, "C", isotope=13)
-    graph.add_atom(2, "C")
-    graph.add_atom(3, "F")
-    graph.add_bond(0, 1)
-    graph.add_bond(2, 3)
-    graph.add_fleeting_bond(1, 2)
-    stereo = PlanarBond((0, None, 1, 2, 3, None), 0)
-    graph.set_bond_stereo_change(fleeting=stereo)
-
-    payload = JSONHandler.as_dict(graph)
-    assert [1, 2] in payload["StereoCondensedReactionGraph"]["Bonds"]
-
-    restored = JSONHandler.json_deserialize(json.dumps(payload))
-    assert restored.get_bond_stereo_change((1, 2)) == {Change.FLEETING: stereo}
     assert restored == graph

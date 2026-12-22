@@ -98,16 +98,8 @@ def mol_graph_to_rdmol(
     idx_map_num_dict = {}
 
     for atom in graph.atoms:
-        atom_type = graph.get_atom_attribute(atom, "atom_type")
-        if atom_type is None:
-            raise RuntimeError(atom, graph.atoms, graph.atom_types)
-        rd_atom = Chem.Atom(SYMBOLS[atom_type])
-        isotope = graph.get_atom_isotope(atom)
-        if isotope > 65535:
-            raise ValueError(
-                f"Isotope {isotope} on atom {atom} exceeds RDKit's limit of 65535"
-            )
-        rd_atom.SetIsotope(isotope)
+        rd_atom = Chem.Atom(SYMBOLS[graph.get_atom_type(atom)])
+        rd_atom.SetIsotope(graph.get_atom_isotope(atom))
         rd_atom.SetNoImplicit(True)
         atom_index = mol.AddAtom(rd_atom)
         idx_map_num_dict[atom_index] = atom
@@ -393,10 +385,9 @@ def stereo_mol_graph_to_rdmol(
             charge=charge,
         )
 
-    mol.UpdatePropertyCache(strict=False)
-    if generate_bond_orders:
         # SMILES uses directions on the single bonds next to a stereogenic double bond.
         Chem.SetDoubleBondNeighborDirections(mol)
+
     return mol, idx_map_num_dict
 
 

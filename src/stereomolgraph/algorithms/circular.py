@@ -90,28 +90,16 @@ def label_hash(
         return np.array(mg.atom_types, dtype=np.int64)
     if labels == {"atom_type", "isotope"}:
         # An odd stride above all atomic numbers also mixes masses into low bits.
-        return np.array(mg.atom_types, dtype=np.int64) + 127 * np.asarray(
-            mg.isotopes, dtype=np.int64
-        )
+        elements = np.asarray(mg.atom_types, dtype=np.int64)
+        masses = np.asarray(mg.isotopes, dtype=np.int64)
+        return elements + 127 * masses
 
-    ordered_labels = sorted(labels)
-    return np.fromiter(
-        (
-            stable_hash(
-                [
-                    (
-                        attr,
-                        mg.get_atom_isotope(atom)
-                        if attr == "isotope"
-                        else mg.get_atom_attribute(atom, attr),
-                    )
-                    for attr in ordered_labels
-                ]
-            )
+    return np.array(
+        [
+            stable_hash({attr: mg.get_atom_attribute(atom, attr) for attr in labels})
             for atom in mg.atoms
-        ),
+        ],
         dtype=np.int64,
-        count=mg.n_atoms,
     )
 
 

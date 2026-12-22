@@ -278,8 +278,7 @@ class _StereoMixin(Generic[A, P]):
         else:
             ordering = min(orderings)
         parity = None if self.parity is None else abs(self.parity)
-        atoms = [None if atom is None else format(atom, "x") for atom in ordering]
-        return stable_hash((parity, atoms))
+        return stable_hash((parity, ordering))
 
 
 class Tetrahedral(
