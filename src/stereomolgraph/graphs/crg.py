@@ -219,12 +219,13 @@ class CondensedReactionGraph(MolGraph):
         self, included_change: Change, keep_attributes: bool
     ) -> MolGraph:
         graph = MolGraph()
-        for atom in self.atoms:
-            graph.add_atom(
-                atom, self.get_atom_type(atom), isotope=self.get_atom_isotope(atom)
-            )
+        for atom, attrs in self._atom_attrs.items():
             if keep_attributes:
-                graph._atom_attrs[atom].update(self._atom_attrs[atom])
+                graph._atom_attrs[atom] = attrs.copy()
+            else:
+                graph.add_atom(
+                    atom, attrs["atom_type"], isotope=attrs.get("isotope", 0)
+                )
 
         for bond, attrs in self._bond_attrs.items():
             if attrs.get("reaction") in (None, included_change):
@@ -292,13 +293,13 @@ class CondensedReactionGraph(MolGraph):
             }
 
         reactant_atoms = atom_identities(reactant_graph)
-        if reactant_atoms != atom_identities(product_graph):
-            raise ValueError(
-                "Reactant and product must match in atom IDs, elements and isotopes"
-            )
+        for graph in (product_graph, ts_graph):
+            if graph is not None and atom_identities(graph) != reactant_atoms:
+                raise ValueError(
+                    "Reaction graphs must match in atom IDs, elements and isotopes"
+                )
 
         crg = cls()
-
         for atom, (atom_type, isotope) in reactant_atoms.items():
             crg.add_atom(atom, atom_type, isotope=isotope)
 
@@ -313,12 +314,6 @@ class CondensedReactionGraph(MolGraph):
                 crg.add_formed_bond(*bond)
 
         if ts_graph is not None:
-            if reactant_atoms != atom_identities(ts_graph):
-                raise ValueError(
-                    "Transition state must match the reactant's atom IDs, elements "
-                    "and isotopes"
-                )
-
             assert set(ts_graph.bonds).issuperset(bonds), (
                 "TS graph has to contain all bonds from reactant and product"
             )

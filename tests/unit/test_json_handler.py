@@ -78,11 +78,22 @@ def sample_scrg(data_path: Path) -> StereoCondensedReactionGraph:
 
 
 def test_json_roundtrip_molgraph(sample_molgraph: MolGraph) -> None:
+    sample_molgraph.set_atom_attribute(0, "isotope", 13)
+    sample_molgraph.set_atom_attribute(0, "metadata", {"labels": ["carbon", None]})
+    sample_molgraph.set_bond_attribute(0, 1, "bond_order", 1)
+
     serialized = JSONHandler.json_serialize(sample_molgraph)
+    payload = json.loads(serialized)["MolGraph"]
+    assert payload["Atoms"][:2] == [[0, "C", 13], [1, "H"]]
+    assert payload["Atom Attributes"] == [
+        [0, {"metadata": {"labels": ["carbon", None]}}]
+    ]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, MolGraph)
     assert deserialized == sample_molgraph
+    assert deserialized.atoms_with_attributes == sample_molgraph.atoms_with_attributes
+    assert deserialized.bonds_with_attributes == sample_molgraph.bonds_with_attributes
 
 
 def test_json_roundtrip_stereo_molgraph(
@@ -139,11 +150,16 @@ def test_json_roundtrip_rigid_bond33() -> None:
 def test_json_roundtrip_condensed_reaction_graph(
     sample_crg: CondensedReactionGraph,
 ) -> None:
+    sample_crg.add_fleeting_bond(0, 3, evidence=["fleeting"])
     serialized = JSONHandler.json_serialize(sample_crg)
+    payload = json.loads(serialized)["CondensedReactionGraph"]
+    assert payload["Fleeting Bonds"] == [[0, 3]]
+    assert [0, 3] not in payload["Bonds"]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, CondensedReactionGraph)
     assert deserialized == sample_crg
+    assert deserialized.bonds_with_attributes == sample_crg.bonds_with_attributes
     assert deserialized.get_formed_bonds() == sample_crg.get_formed_bonds()
     assert deserialized.get_broken_bonds() == sample_crg.get_broken_bonds()
 
@@ -182,40 +198,3 @@ def test_json_roundtrip_from_dict(sample_molgraph: MolGraph) -> None:
 
     assert isinstance(deserialized, MolGraph)
     assert deserialized == sample_molgraph
-
-
-@pytest.mark.parametrize(
-    "graph_type",
-    [MolGraph, StereoMolGraph, CondensedReactionGraph, StereoCondensedReactionGraph],
-)
-def test_json_roundtrip_atom_and_bond_attributes(graph_type: type[MolGraph]) -> None:
-    graph = graph_type()
-    graph.add_atom(8, "C", isotope=13, charge=-1)
-    graph.set_atom_attribute(8, "metadata", {"labels": ["carbon", None]})
-    graph.add_atom(3, "H")
-    graph.add_atom(5, "H", isotope=2)
-    graph.add_atom(0, "F")
-    graph.add_bond(8, 3, bond_order=1)
-    graph.add_bond(8, 5)
-    if isinstance(graph, CondensedReactionGraph):
-        graph.add_formed_bond(3, 0, evidence=["formed"])
-        graph.add_broken_bond(5, 0, evidence=["broken"])
-        graph.add_fleeting_bond(3, 5, evidence=["fleeting"])
-    else:
-        graph.set_bond_attribute(8, 3, "reaction", "custom")
-
-    serialized = JSONHandler.json_serialize(graph.freeze())
-    payload = json.loads(serialized)[graph_type.__name__]
-    assert payload["Atoms"] == [[0, "F"], [3, "H"], [5, "H", 2], [8, "C", 13]]
-    assert payload["Atom Attributes"] == [
-        [8, {"charge": -1, "metadata": {"labels": ["carbon", None]}}]
-    ]
-    if isinstance(graph, CondensedReactionGraph):
-        assert payload["Fleeting Bonds"] == [[3, 5]]
-        assert [3, 5] not in payload["Bonds"]
-    restored = JSONHandler.json_deserialize(serialized)
-
-    assert type(restored) is graph_type
-    assert restored.atoms_with_attributes == graph.atoms_with_attributes
-    assert restored.bonds_with_attributes == graph.bonds_with_attributes
-    assert restored == graph

@@ -146,11 +146,11 @@ def _bfs_layers(
 def _sanity_check_and_init(
     g1: StereoMolGraph | MolGraph,
     g2: StereoMolGraph | MolGraph,
-    atom_labels: tuple[
-        np.ndarray[tuple[int], np.dtype[np.int64]],
-        np.ndarray[tuple[int], np.dtype[np.int64]],
-    ]
-    | None = None,
+    atom_labels: None
+    | tuple[
+        Mapping[AtomId, np.int64],
+        Mapping[AtomId, np.int64],
+    ] = None,
     stereo: bool = False,
     stereo_change: bool = False,
     subgraph: bool = False,
@@ -179,9 +179,10 @@ def _sanity_check_and_init(
         )
 
     if atom_labels is None:
-        atom_labels = label_hash(g1), label_hash(g2)
-    g1_labels = dict(zip(g1.atoms, atom_labels[0], strict=True))
-    g2_labels = dict(zip(g2.atoms, atom_labels[1], strict=True))
+        g1_labels = {a: h for a, h in zip(g1.atoms, label_hash(g1))}
+        g2_labels = {a: h for a, h in zip(g2.atoms, label_hash(g2))}
+    else:
+        g1_labels, g2_labels = atom_labels
 
     g1_labels_counter = Counter(g1_labels.values())
     g2_labels_counter = Counter(g2_labels.values())
@@ -308,13 +309,27 @@ def vf2pp_all_isomorphisms(
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
+    normalized_atom_labels = None
     if atom_labels is not None:
-        g1_labels, g2_labels = atom_labels
-        if len(g1_labels) != len(g1.atoms) or len(g2_labels) != len(g2.atoms):
+        g1_atom_labels_array, g2_atom_labels_array = atom_labels
+
+        if len(g1_atom_labels_array) != len(g1.atoms):
+            raise ValueError("atom_labels must contain one label for each atom.")
+        if len(g2_atom_labels_array) != len(g2.atoms):
             raise ValueError("atom_labels must contain one label for each atom.")
 
+        g1_atom_labels_by_atom = {
+            atom: label
+            for atom, label in zip(g1.atoms, g1_atom_labels_array, strict=True)
+        }
+        g2_atom_labels_by_atom = {
+            atom: label
+            for atom, label in zip(g2.atoms, g2_atom_labels_array, strict=True)
+        }
+        normalized_atom_labels = (g1_atom_labels_by_atom, g2_atom_labels_by_atom)
+
     if params_state := _sanity_check_and_init(
-        g1, g2, atom_labels, stereo, stereo_change, subgraph
+        g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph
     ):
         params, state = params_state
     else:
@@ -402,10 +417,10 @@ def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters)
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
     _, _, frontier1, external1, frontier2, external2 = state
 
-    t1_labels: list[np.int64] = []
-    t2_labels: list[np.int64] = []
-    t1_tilde_labels: list[np.int64] = []
-    t2_tilde_labels: list[np.int64] = []
+    t1_labels: list[int] = []
+    t2_labels: list[int] = []
+    t1_tilde_labels: list[int] = []
+    t2_tilde_labels: list[int] = []
 
     for n in g1_nbrhd[u]:
         if n in external1:

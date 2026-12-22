@@ -143,7 +143,12 @@ def stereo_mol_graph_to_rdmol(
         -1: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL_CCW,
         None: Chem.rdchem.ChiralType.CHI_TETRAHEDRAL,
     }
-    mol, idx_map_num_dict = mol_graph_to_rdmol(graph)
+    mol, idx_map_num_dict = mol_graph_to_rdmol(
+        graph,
+        generate_bond_orders=generate_bond_orders,
+        allow_charged_fragments=allow_charged_fragments,
+        charge=charge,
+    )
 
     map_num_idx_dict: dict[AtomId, RDKitAtomId] = {
         v: k for k, v in idx_map_num_dict.items()
@@ -377,14 +382,6 @@ def stereo_mol_graph_to_rdmol(
                 )
 
     if generate_bond_orders:
-        mol = set_bond_orders(
-            graph=graph,
-            mol=mol,
-            idx_map_num_dict=idx_map_num_dict,
-            allow_charged_fragments=allow_charged_fragments,
-            charge=charge,
-        )
-
         # SMILES uses directions on the single bonds next to a stereogenic double bond.
         Chem.SetDoubleBondNeighborDirections(mol)
 

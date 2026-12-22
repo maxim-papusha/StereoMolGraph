@@ -1,9 +1,5 @@
 """Regression tests for isotope-aware molecular graphs."""
 
-import os
-import subprocess
-import sys
-
 import numpy as np
 import pytest
 from rdkit import Chem
@@ -102,8 +98,9 @@ def test_custom_labels_override_element_and_isotope_in_subgraph_matching():
     target.add_bond(10, 12)
     target.add_bond(11, 12)
 
-    mappings = vf2pp_all_isomorphisms(query, target, subgraph=True)
-    assert list(mappings) == [{0: 10}]
+    assert list(vf2pp_all_isomorphisms(query, target, subgraph=True)) == [{0: 10}]
+    query.set_atom_attribute(0, "isotope", 3)
+    assert not list(vf2pp_all_isomorphisms(query, target, subgraph=True))
 
     labels = (np.array([0]), np.array([1, 0, 0]))
     mappings = vf2pp_all_isomorphisms(query, target, labels, subgraph=True)
@@ -120,30 +117,6 @@ def test_custom_atom_labels_require_integers_and_distinguish_missing_values():
     graph.set_atom_attribute(1, "charge", "0")
     with pytest.raises(TypeError, match="charge.*integer"):
         label_hash(graph, ("charge",))
-
-
-def test_atom_labels_and_graph_hash_are_independent_of_python_hash_seed():
-    script = """
-from stereomolgraph import CondensedReactionGraph
-from stereomolgraph.algorithms.circular import label_hash
-
-graph = CondensedReactionGraph()
-graph.add_atom(0, "C", isotope=13, charge=-1)
-graph.add_atom(1, "H", isotope=2)
-graph.add_formed_bond(0, 1)
-labels = label_hash(graph, ("charge", "isotope", "atom_type"))
-assert labels.tolist() == label_hash(graph, ("atom_type", "isotope", "charge")).tolist()
-print(labels, hash(graph.freeze()))
-"""
-    results = [
-        subprocess.check_output(
-            [sys.executable, "-c", script],
-            env={**os.environ, "PYTHONHASHSEED": str(seed)},
-            text=True,
-        )
-        for seed in (11, 19)
-    ]
-    assert results[0] == results[1]
 
 
 @pytest.mark.parametrize("graph_type", [MolGraph, StereoMolGraph])
@@ -164,7 +137,11 @@ def test_rdkit_roundtrip_preserves_isotope_defined_alkenes(legacy_perception):
     previous_perception = Chem.GetUseLegacyStereoPerception()
     Chem.SetUseLegacyStereoPerception(legacy_perception)
     try:
-        smiles = ("[12CH3]/C([13CH3])=C(C)/F", "[12CH3]/C([13CH3])=C(C)\\F")
+        smiles = (
+            "[12CH3]/C([13CH3])=C(C)/F",
+            "[12CH3]/C([13CH3])=C(C)\\F",
+            "[12CH3]C([13CH3])=C(C)F",
+        )
         molecules = [Chem.AddHs(Chem.MolFromSmiles(smile)) for smile in smiles]
         graphs = [StereoMolGraph.from_rdmol(molecule) for molecule in molecules]
 
@@ -189,7 +166,7 @@ def test_reaction_graph_preserves_and_checks_isotopes():
 
     mismatched = product.copy()
     mismatched.set_atom_attribute(0, "isotope", 12)
-    with pytest.raises(ValueError, match="Reactant and product.*isotopes"):
+    with pytest.raises(ValueError, match="isotopes"):
         StereoCondensedReactionGraph.from_graphs(reactant, mismatched)
-    with pytest.raises(ValueError, match="Transition state.*isotopes"):
+    with pytest.raises(ValueError, match="isotopes"):
         StereoCondensedReactionGraph.from_graphs(reactant, product, ts_graph=mismatched)

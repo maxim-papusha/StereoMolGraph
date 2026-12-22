@@ -26,23 +26,28 @@ def mol_graph_from_rdmol(
     cls: type[MolGraph], rdmol: Chem.Mol, use_atom_map_number: bool = False
 ) -> MolGraph:
     graph = cls()
+    _add_atoms_and_bonds(graph, rdmol, use_atom_map_number)
+    return graph
 
-    if use_atom_map_number:
-        id_atom_map = {atom.GetIdx(): atom.GetAtomMapNum() for atom in rdmol.GetAtoms()}
-    else:
-        id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
+def _add_atoms_and_bonds(
+    graph: MolGraph, rdmol: Chem.Mol, use_atom_map_number: bool
+) -> dict[int, AtomId]:
+    id_atom_map = {}
     for atom in rdmol.GetAtoms():
-        graph.add_atom(
-            id_atom_map[atom.GetIdx()], atom.GetSymbol(), isotope=atom.GetIsotope()
-        )
+        idx = atom.GetIdx()
+        atom_id = atom.GetAtomMapNum() if use_atom_map_number else idx
+        if use_atom_map_number and atom_id == 0:
+            raise ValueError("AtomMapNumber has to be set on all atoms")
+        id_atom_map[idx] = atom_id
+        graph.add_atom(atom_id, atom.GetSymbol(), isotope=atom.GetIsotope())
 
     for bond in rdmol.GetBonds():
         graph.add_bond(
             id_atom_map[bond.GetBeginAtomIdx()],
             id_atom_map[bond.GetEndAtomIdx()],
         )
-    return graph
+    return id_atom_map
 
 
 @dataclass
@@ -164,30 +169,8 @@ class RDMol2StereoMolGraph:
     def smg_from_rdmol(self, rdmol: Chem.Mol) -> StereoMolGraph:
         if rdmol is None:
             raise ValueError("rdmol is None")
-        # rdmol = Chem.AddHs(rdmol, explicitOnly=False)
         graph = StereoMolGraph()
-
-        id_atom_map: dict[int, AtomId]
-
-        if self.use_atom_map_number is True:
-            if any(atom.GetAtomMapNum() == 0 for atom in rdmol.GetAtoms()):
-                raise ValueError("AtomMapNumber has to  be set on all atoms")
-            id_atom_map = {
-                atom.GetIdx(): atom.GetAtomMapNum() for atom in rdmol.GetAtoms()
-            }
-        else:
-            id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
-
-        for atom in rdmol.GetAtoms():
-            graph.add_atom(
-                id_atom_map[atom.GetIdx()], atom.GetSymbol(), isotope=atom.GetIsotope()
-            )
-
-        for bond in rdmol.GetBonds():
-            graph.add_bond(
-                id_atom_map[bond.GetBeginAtomIdx()],
-                id_atom_map[bond.GetEndAtomIdx()],
-            )
+        id_atom_map = _add_atoms_and_bonds(graph, rdmol, self.use_atom_map_number)
 
         for atom in rdmol.GetAtoms():
             atom_idx: int = atom.GetIdx()
@@ -268,11 +251,10 @@ class RDMol2StereoMolGraph:
 
         for bond in rdmol.GetBonds():
             rd_bond_stereo = bond.GetStereo()
-            if not (
-                rd_bond_stereo in self._rd_atrop
-                or rd_bond_stereo in self._rd_planar_invert
-                or bond.GetIsAromatic()
-                or bond.GetBondType() == Chem.BondType.DOUBLE
+            if (
+                rd_bond_stereo == Chem.BondStereo.STEREONONE
+                and not bond.GetIsAromatic()
+                and bond.GetBondType() != Chem.BondType.DOUBLE
             ):
                 continue
 
@@ -358,11 +340,16 @@ class RDMol2StereoMolGraph:
                 bond_atoms = tuple(id_atom_map.get(a) for a in bond_atoms_idx)
                 bond_stereo = PlanarBond(bond_atoms, 0)
 
-            elif bond.GetBondType() == Chem.rdchem.BondType.AROMATIC or (
-                bond.GetBondType() == Chem.rdchem.BondType.DOUBLE
-                and rd_bond_stereo == Chem.BondStereo.STEREONONE
+            elif rd_bond_stereo in (
+                Chem.BondStereo.STEREONONE,
+                Chem.BondStereo.STEREOANY,
             ):
-                # Sort rings containing the bond by aromaticity and size.
+                # Infer ring stereo only when RDKit has no explicit stereo tag.
+                rings_to_check = (
+                    Chem.GetSymmSSSR(rdmol)
+                    if rd_bond_stereo == Chem.BondStereo.STEREONONE
+                    else ()
+                )
                 rings = [
                     (
                         all(
@@ -374,7 +361,7 @@ class RDMol2StereoMolGraph:
                         len(r),
                         list(r),
                     )
-                    for r in Chem.GetSymmSSSR(rdmol)
+                    for r in rings_to_check
                     if begin_idx in r and end_idx in r
                 ]
                 rings.sort(key=lambda x: (x[0], x[1]), reverse=True)
@@ -462,13 +449,13 @@ class RDMol2StereoMolGraph:
         }
     )
 
-    # Older supported RDKit versions have no atropisomer bond stereo tags.
-    _rd_atrop: ClassVar[Mapping[Chem.BondStereo, Literal[-1, 1]]] = MappingProxyType(
-        {
-            Chem.BondStereo.names[name]: parity
-            for name, parity in (("STEREOATROPCW", 1), ("STEREOATROPCCW", -1))
-            if name in Chem.BondStereo.names
-        }
+    _rd_atrop: ClassVar[Mapping[Chem.BondStereo, None | Literal[-1, 1]]] = (
+        MappingProxyType(
+            {
+                Chem.BondStereo.STEREOATROPCW: 1,
+                Chem.BondStereo.STEREOATROPCCW: -1,
+            }
+        )
     )
 
     _rd_planar_invert: ClassVar[Mapping[Chem.BondStereo, bool]] = MappingProxyType(
