@@ -68,8 +68,9 @@ def label_hash(
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     """Generate initial atom labels with isotope mass numbers by default.
 
-    Pass ("atom_type",) for element-only labels. Custom attributes must be
-    signed 64-bit integers. Missing values are distinct from zero.
+    Pass ``("atom_type",)`` for element-only labels. Custom attribute values
+    must fit in a signed 64-bit integer. Missing attributes and ``None``
+    are equivalent and distinct from zero.
     """
     labels = frozenset(atom_labels)
     if labels == {"atom_type"}:
@@ -98,14 +99,11 @@ def circular_generator(
     mg: MolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Color refinement algorithm for MolGraph.
+    """Yield atom labels at each round of connectivity refinement (1-WL).
 
-    This algorithm refines the atom coloring based on their connectivity.
-    Identical to the Weisfeiler-Lehman (1-WL) algorithm.
-
-    :param mg: MolGraph object containing the atoms and their connectivity.
-    :param max_iter: Maximum number of iterations for refinement.
-        Default is None, which means it will run until convergence."""
+    Initial labels encode element and isotope unless ``atom_labels`` is supplied
+    in graph atom order. The input array is copied.
+    """
     n_atoms = len(mg.atoms)
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
@@ -168,6 +166,9 @@ def circular_stereo_generator(
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
     """Run the Circular Stereo Algorithm for StereoMolGraph.
+
+    Initial labels encode element and isotope unless ``atom_labels`` is supplied
+    in graph atom order. Stereo contributes from radius 1.
 
     See :cite:`papusha2026circular`.
     """
@@ -586,10 +587,7 @@ def color_refine_hash_mg(graph: MolGraph) -> int:
 
 
 def color_refine_hash_smg(graph: StereoMolGraph) -> int:
-    """Color-refined hash for `StereoMolGraph` objects.
-
-    Drops the extra sentinel slot the stereo generator appends.
-    """
+    """Color-refined hash for `StereoMolGraph` objects."""
     color_array = color_refine_smg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
@@ -625,18 +623,17 @@ def circular_fingerprint(
     accumulate: bool = True,
     include_hydrogens: bool = False,
 ) -> np.ndarray:
-    """Build a circular fingerprint for a molecular graph.
+    """Build a circular fingerprint from element and isotope labels.
 
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    Radius 0 contains the initial labels. Hydrogen isotopes contribute to
+    neighboring environments even when hydrogen centers are excluded.
 
     :param graph: Molecular graph to fingerprint.
     :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
+    :param n_bits: Length of the folded fingerprint. Use ``0`` or ``None``
+        to return unfolded integer identifiers.
+    :param count: Count occurrences. If false, return a binary fingerprint
+        or unique identifiers for unfolded output.
     :param accumulate: Whether to include identifiers from all radii up to
         ``radius`` instead of only the final radius.
     :param include_hydrogens: Whether to include hydrogen-centered
@@ -675,18 +672,17 @@ def circular_stereo_fingerprint(
     accumulate: bool = True,
     include_hydrogens: bool = False,
 ) -> np.ndarray:
-    """Build a circular stereo fingerprint for a molecular graph.
+    """Build a circular stereo fingerprint from element and isotope labels.
 
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    The first included radius is 1. Hydrogen isotopes contribute to
+    neighboring environments even when hydrogen centers are excluded.
 
     :param graph: Molecular graph to fingerprint.
     :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
+    :param n_bits: Length of the folded fingerprint. Use ``0`` or ``None``
+        to return unfolded integer identifiers.
+    :param count: Count occurrences. If false, return a binary fingerprint
+        or unique identifiers for unfolded output.
     :param accumulate: Whether to include identifiers from all radii up to
         ``radius`` instead of only the final radius.
     :param include_hydrogens: Whether to include hydrogen-centered

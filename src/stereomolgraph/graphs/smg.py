@@ -317,10 +317,8 @@ class StereoMolGraph(MolGraph):
         lone_pair_stereo: bool = True,
     ) -> Self:
         """
-        Creates a StereoMolGraph from an RDKit Mol object.
-        All hydrogens have to be explicit.
-        Stereo information is conserved for tetrahedral atoms and
-        double bonds.
+        Import connectivity, isotope mass numbers and stereochemistry from
+        RDKit. Make hydrogens explicit before conversion with ``Chem.AddHs``.
 
         :param rdmol: RDKit Mol object
         :param stereo_complete: If True, we assume that the stereochemistry

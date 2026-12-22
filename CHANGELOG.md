@@ -11,9 +11,10 @@
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
   graphs containing bonded atoms without defined atom stereo.
-- Support isotopes in graph matching, fingerprints and RDKit conversion.
-  JSON preserves atom and bond attributes. Custom attributes passed to
-  `label_hash` must be signed 64-bit integers.
+- Support isotopes in graph matching, circular fingerprints and RDKit conversion.
+  Custom atom attributes used by `label_hash` must fit in signed 64-bit integers.
+- JSON preserves atom and bond attributes. Convert older string keys in
+  `Bond Stereo` and `Bond Stereo Changes` to `[[i, j], data]` entries before loading.
 
 ### Fixed
 

@@ -227,7 +227,8 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         """
         Returns the reactant of the reaction
 
-        :param keep_attributes: If attributes should be kept , defaults to True
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         :return: reactant
         """
 
@@ -251,7 +252,8 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         """
         Returns the product of the reaction
 
-        :param keep_attributes: If attributes should be kept, defaults to True
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         :return: product
         """
         product = StereoMolGraph(super().product(keep_attributes=keep_attributes))

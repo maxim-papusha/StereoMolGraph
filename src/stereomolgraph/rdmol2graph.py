@@ -54,13 +54,14 @@ def _add_atoms_and_bonds(
 class RDMol2StereoMolGraph:
     """Convert an RDKit :class:`rdkit.Chem.Mol` to a :class:`StereoMolGraph`.
 
-    All aromatic bonds are considered to be cis. Double bonds in rings are
-    assumed to be cis for rings of size <= 7.
+    Preserve isotope mass numbers and explicit bond stereo, including unknown
+    alkene stereo. For untagged bonds, infer cis geometry for aromatic rings
+    and double bonds in rings of up to seven atoms by default.
 
     :param stereo_complete: If ``True``, attempt to infer complete stereo
         parities when possible. Defaults to ``False``.
-    :param use_atom_map_number: Use RDKit atom map numbers as atom identifiers
-        instead of RDKit atom indices. Defaults to ``False``.
+    :param use_atom_map_number: Use RDKit atom map numbers as atom identifiers.
+        Requires a nonzero map number on every atom. Defaults to ``False``.
     :param lone_pair_stereo: Include stereochemistry that depends on lone
         pairs (if present). Defaults to ``True``.
     :param resonance: Enumerate resonance structures and merge bond stereo

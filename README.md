@@ -24,7 +24,8 @@ StereoMolGraph (SMG) is a library for graph representation of molecules and reac
 ## Design philosophy
 
 - Unopinionated about bond orders, charge and electronic state
-- SMG focuses just on the connectivity and stereochemistry. 
+- Graph matching uses elements, isotopes and connectivity by default.
+  Stereo graphs also distinguish stereochemistry.
 - Stereochemistry describes relative spatial arrangement. No absolute stereochemistry.
 - Transparent: Simple 2D visualization in IPython notebooks
 

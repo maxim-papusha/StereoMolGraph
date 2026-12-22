@@ -274,16 +274,10 @@ class MolGraph:
         return attrs.get("isotope", 0)
 
     def set_atom_attribute(self, atom: AtomId, attr: str, value: Any):
-        """
-        sets the Value of the Attribute on Atom.
-        Raises KeyError if atom is not in graph.
+        """Set an atom attribute. Setting ``isotope`` to 0 clears the mass number.
 
-        :param atom: Atom
-        :param attr: Attribute
-        :param value: Value
-        :raises KeyError: Atom not in graph
-        :raises ValueError: The attribute "atom_type" can only have values of
-                            type Element
+        :raises KeyError: Atom not in graph.
+        :raises ValueError: Unknown element for ``atom_type``.
         """
         self._check_mutable()
         attrs = self._atom_attrs[atom]
@@ -600,18 +594,10 @@ class MolGraph:
 
     @classmethod
     def from_rdmol(cls, rdmol: Chem.Mol) -> Self:
-        """
-        Creates a StereoMolGraph from an RDKit Mol object.
-        Implicit Hydrogens are added to the graph.
-        Stereo information is conserved. Double bonds, aromatic bonds and
-        conjugated bonds are interpreted as planar. Atoms with 5 bonding
-        partners are assumed to be TrigonalBipyramidal and allow interchange
-        of the substituents (berry pseudorotation). Atoms with 6 bonding
-        partners are assumed to be octahedral and do not allow interchange of
-        the substituents.
+        """Import elements, isotope mass numbers and connectivity from RDKit.
 
-        :param rdmol: RDKit Mol object
-        :return: StereoMolGraph
+        Only explicit atoms are imported. Use ``Chem.AddHs`` first to include
+        implicit hydrogens and ``StereoMolGraph.from_rdmol`` to import stereo.
         """
         from stereomolgraph.rdmol2graph import mol_graph_from_rdmol
 

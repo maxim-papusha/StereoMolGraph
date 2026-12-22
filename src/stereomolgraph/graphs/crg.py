@@ -192,26 +192,18 @@ class CondensedReactionGraph(MolGraph):
         return active_atoms
 
     def reactant(self, keep_attributes: bool = True) -> MolGraph:
-        """Reactant of the reaction
+        """Return the reactant with unchanged and broken bonds.
 
-        Creates the reactant of the reaction.
-        Formed bonds are not present in the reactant.
-
-        :param keep_attributes: attributes on atoms and bonds to be kept,
-                                defaults to True
-        :return: Reactant of the reaction
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         """
         return self._reaction_side(Change.BROKEN, keep_attributes)
 
     def product(self, keep_attributes: bool = True) -> MolGraph:
-        """Product of the reaction
+        """Return the product with unchanged and formed bonds.
 
-        Creates the product of the reaction.
-        Broken bonds are not present in the product.
-
-        :param keep_attributes: attributes on atoms and bonds to be kept,
-                                defaults to True
-        :return: Product of the reaction
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         """
         return self._reaction_side(Change.FORMED, keep_attributes)
 

@@ -43,8 +43,10 @@ STEREO_CLASSES: dict[str, type] = {
 class JSONHandler:
     """Serialize and deserialize StereoMolGraph-related graphs to JSON.
 
-    Each atom is [ID, symbol] or [ID, symbol, isotope mass number].
-    Bond attributes, stereo and stereo changes use [[atom1, atom2], data].
+    Each atom is ``[id, symbol]`` or ``[id, symbol, mass_number]``.
+    Extra JSON-compatible atom attributes use ``[id, attributes]``.
+    Bond attributes, bond stereo and bond stereo changes use ``[[i, j], data]``.
+    Older string keys for bond stereo and its changes are unsupported.
     """
 
     @staticmethod
