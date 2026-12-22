@@ -178,8 +178,17 @@ def _bond_type_label(cls: type) -> np.int64:
 def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    *,
+    include_placeholder_stereo: bool = True,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
     """Run the Circular Stereo Algorithm for StereoMolGraph.
+
+    Atom stereo contributes from radius one. Bond stereo, including its type,
+    contributes from radius two, when both ends' ligands are in reach.
+
+    :param include_placeholder_stereo: Keep descriptors with ``None`` ligand
+        placeholders, as in ``StereoMolGraph.subgraph``. Set to false for lookup
+        against fragments that omit these descriptors.
 
     See :cite:`papusha2026circular`.
     """
@@ -217,7 +226,6 @@ def circular_stereo_generator(
 
     grouped_atom_stereo: dict = defaultdict(list)
     atoms_with_atom_stereo: set[int] = set()
-    atoms_with_bond_stereo: set[int] = set()
 
     grouped_bond_stereo: dict = defaultdict(list)
 
@@ -225,8 +233,6 @@ def circular_stereo_generator(
     as_perm_atoms = []
     as_nbr_atoms = []
 
-    bs_atoms = []
-    bs_nbr_atoms = []
     bs_perm_atoms = []
 
     # i: arrays to store intermediate values.
@@ -235,11 +241,12 @@ def circular_stereo_generator(
     i_a_perm = []
     i_a = []
 
-    i_b_perm_nbrs = []
     i_b_perm = []
     i_b = []
 
     for atom, stereo in smg.atom_stereo.items():
+        if not include_placeholder_stereo and None in stereo.atoms:
+            continue
         if stereo.parity is not None:
             nbr_atoms = (
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
@@ -250,6 +257,8 @@ def circular_stereo_generator(
             atoms_with_atom_stereo.add(atom)
 
     for bond, stereo in smg.bond_stereo.items():
+        if not include_placeholder_stereo and None in stereo.atoms:
+            continue
         if stereo.parity is not None:
             nbr_atoms = (
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
@@ -257,9 +266,6 @@ def circular_stereo_generator(
 
             key = (type(stereo), stereo.PERMUTATION_GROUP)
             grouped_bond_stereo[key].append((bond, nbr_atoms))
-
-            for atom in bond:
-                atoms_with_bond_stereo.add(atom)
 
     atoms_without_atom_stereo = set(smg.atoms) - atoms_with_atom_stereo
 
@@ -336,8 +342,6 @@ def circular_stereo_generator(
             ],
             dtype=np.int16,
         )
-        bs_atoms.append(atom_arr_ids)
-
         nbr_atoms = np.array(
             [
                 [arr_id_dict[a] for a in nbr_lst]
@@ -346,18 +350,15 @@ def circular_stereo_generator(
             dtype=np.int16,
         )
 
-        bs_nbr_atoms.append(nbr_atoms)
         arr_perm_group = np.array(perm_group, dtype=np.int8)
         perm_atoms = nbr_atoms[..., arr_perm_group]
         bs_perm_atoms.append(perm_atoms)
 
-        # intermediate arrays
-        b_perm_nbrs = np.zeros(perm_atoms.shape, dtype=np.int64)
-        i_b_perm_nbrs.append(b_perm_nbrs)
-        i_b_perm.append(np.zeros(b_perm_nbrs.shape[0:2], dtype=np.int64))
-        i_bond_stereo = np.full(
-            len(atom_arr_ids), _bond_type_label(cls), dtype=np.int64
-        )
+        # Keep the type separate from the unordered permutation hashes.
+        b_perm = np.empty((len(atom_arr_ids), len(perm_group) + 1), dtype=np.int64)
+        b_perm[:, 0] = _bond_type_label(cls)
+        i_b_perm.append(b_perm)
+        i_bond_stereo = np.empty(len(atom_arr_ids), dtype=np.int64)
         i_b.append(i_bond_stereo)
 
         for stereo_id, (atom_arr_id1, atom_arr_id2) in enumerate(atom_arr_ids):
@@ -408,11 +409,10 @@ def circular_stereo_generator(
 
         # Bond descriptors reach two bonds away, so they use radius i - 2.
         if radius > 1:
-            for perm_atoms, b_perm_nbrs, b_perm, b in zip(
-                bs_perm_atoms, i_b_perm_nbrs, i_b_perm, i_b
-            ):
-                _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm)
-                numpy_int_multiset_hash(b_perm, out=b)
+            for perm_atoms, b_perm, b in zip(bs_perm_atoms, i_b_perm, i_b):
+                _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm[:, 1:])
+                b_perm[:, 1:].sort(axis=1)
+                _numpy_int_tuple_hash(b_perm, out=b)
 
         # Save radius i - 1 before writing any group of new atom colors.
         if i_b:
@@ -422,9 +422,15 @@ def circular_stereo_generator(
             i_stereo,
             ptr_lsts,
         ) in i_atoms_with_n_stereo:  # atoms, i_stereo, group
-            i_stereo[:] = np.asarray(
-                [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
-            )
+            # The first entry is always the atom term. At radius one even the
+            # number of incident bond descriptors must stay out of the key.
+            if radius == 1:
+                i_stereo = i_stereo[:, :1]
+                i_stereo[:, 0] = [ptrs[0].item() for ptrs in ptr_lsts]
+            else:
+                i_stereo[:] = np.asarray(
+                    [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
+                )
             atom_hash[atoms] = numpy_int_multiset_hash(i_stereo)
         atom_hash_view = atom_hash[:-1].view()
         atom_hash_view.setflags(write=False)
@@ -779,6 +785,7 @@ def circular_stereo_fingerprint(
     include_hydrogens: bool = False,
     *,
     deduplicate_bond_sets: bool = False,
+    include_placeholder_stereo: bool = True,
 ) -> np.ndarray:
     """Build a circular stereo fingerprint starting at bond radius one.
 
@@ -787,10 +794,15 @@ def circular_stereo_fingerprint(
     Initial atom labels seed refinement but are excluded from both unfolded
     and modulo-folded fingerprints. Isolated atoms never refine and contribute
     no identifiers. Radius zero returns an empty array or an all-zero vector.
+
+    :param include_placeholder_stereo: Keep atom and bond descriptors with
+        ``None`` ligands. See :func:`circular_stereo_generator`.
     """
     return _circular_fingerprint(
         graph,
-        circular_stereo_generator(graph),
+        circular_stereo_generator(
+            graph, include_placeholder_stereo=include_placeholder_stereo
+        ),
         radius,
         include_radius_zero=False,
         n_bits=n_bits,

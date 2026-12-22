@@ -9,7 +9,7 @@ from stereomolgraph.algorithms.circular import (
     color_refine_smg,
 )
 from stereomolgraph.graphs import MolGraph, StereoMolGraph
-from stereomolgraph.stereodescriptors import AtropBond
+from stereomolgraph.stereodescriptors import AtropBond, PlanarBond, Tetrahedral
 
 
 def _stereo_graph(smiles):
@@ -28,13 +28,49 @@ def test_bond_stereo_respects_radius():
     assert left[3] != right[3]
 
 
-def test_first_radius_distinguishes_bond_types_with_the_same_permutations():
+def test_boundary_bond_stereo_does_not_change_the_root_color():
+    graph = _stereo_graph("F/C=C/Cl")
+    # From F, the far alkene carbon is at radius two, its ligands at three.
+    fragment = graph.subgraph({1, *graph.bonded_to(1)})
+    assert graph.bond_stereo and not fragment.bond_stereo
+
+    def root_colors(g):
+        gen = circular_stereo_generator(g)
+        root = tuple(g.atoms).index(0)
+        return [next(gen)[root] for _ in range(3)]
+
+    assert root_colors(graph) == root_colors(fragment)
+
+
+def test_bond_types_with_the_same_permutations_first_differ_at_radius_two():
     graph = _stereo_graph("F/C=C/Cl")
     planar = next(iter(graph.bond_stereo.values()))
-    before = circular_stereo_fingerprint(graph, radius=1, n_bits=None)
+    before = circular_stereo_fingerprint(graph, radius=2, n_bits=None).reshape(2, -1)
     graph.set_bond_stereo(AtropBond(planar.atoms, 1))
-    after = circular_stereo_fingerprint(graph, radius=1, n_bits=None)
-    assert before[1] != after[1]
+    after = circular_stereo_fingerprint(graph, radius=2, n_bits=None).reshape(2, -1)
+    np.testing.assert_array_equal(before[0], after[0])
+    assert before[1, 1] != after[1, 1]
+
+
+def test_placeholder_stereo_can_be_excluded_for_subgraph_lookup():
+    graph = StereoMolGraph()
+    for atom, element in enumerate(("S", "N", "N", "C", "F", "Cl")):
+        graph.add_atom(atom, element)
+    for a, b in [(0, 1), (1, 2), (2, 3), (0, 4), (0, 5)]:
+        graph.add_bond(a, b)
+    plain = graph.copy()
+    graph.set_atom_stereo(Tetrahedral((0, 1, 4, 5, None), 1))
+    graph.set_bond_stereo(PlanarBond((0, None, 1, 2, 3, None), 0))
+
+    fp = circular_stereo_fingerprint
+    expected = fp(plain, radius=2, n_bits=None)
+    default = fp(graph, radius=2, n_bits=None)
+    changed = (default != expected).reshape(2, -1)
+    assert changed[0, 0]  # S at radius one
+    assert changed[1, 2]  # The far N at radius two
+    np.testing.assert_array_equal(
+        fp(graph, radius=2, n_bits=None, include_placeholder_stereo=False), expected
+    )
 
 
 def test_refinement_waits_for_bond_stereo_after_an_unchanged_first_radius():

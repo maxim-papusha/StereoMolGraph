@@ -18,9 +18,10 @@
 
 ### Fixed
 
-- Use the bond stereodescriptor type at radius one and colors from two rounds
-  back at later radii. Allow bond stereo to propagate before ending refinement.
-  Stereo hashes and fingerprints with defined bond stereo may change.
+- Include bond stereo and its type from radius two, using colors from two rounds
+  back. Rebuild stored stereo hashes and fingerprints for graphs with bond stereo.
+- Allow circular stereo lookups to ignore descriptors with lone-pair placeholders
+  via `include_placeholder_stereo=False`.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 
