@@ -102,6 +102,9 @@ def test_json_roundtrip_planar_bond_with_null_atoms(
     smg.set_bond_stereo(PlanarBond((0, None, 4, 5, 7, None), 0))
 
     serialized = JSONHandler.json_serialize(smg)
+    assert json.loads(serialized)["StereoMolGraph"]["Bond Stereo"] == [
+        [[4, 5], {"PlanarBond": [[0, None, 4, 5, 7, None], 0]}]
+    ]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, StereoMolGraph)
@@ -149,6 +152,8 @@ def test_json_roundtrip_stereo_condensed_reaction_graph(
     sample_scrg: StereoCondensedReactionGraph,
 ) -> None:
     serialized = JSONHandler.json_serialize(sample_scrg)
+    payload = json.loads(serialized)["StereoCondensedReactionGraph"]
+    assert [bond for bond, _ in payload["Bond Stereo Changes"]] == [[1, 3]]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, StereoCondensedReactionGraph)

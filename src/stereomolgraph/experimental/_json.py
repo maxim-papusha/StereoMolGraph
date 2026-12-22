@@ -44,7 +44,7 @@ class JSONHandler:
     """Serialize and deserialize StereoMolGraph-related graphs to JSON.
 
     Each atom is [ID, symbol] or [ID, symbol, isotope mass number].
-    Additional atom and bond attributes pair an ID or endpoints with a JSON object.
+    Bond attributes, stereo and stereo changes use [[atom1, atom2], data].
     """
 
     @staticmethod
@@ -72,7 +72,6 @@ class JSONHandler:
 
         if isinstance(graph, StereoMolGraph):
             atom_stereos: dict[Any, Any] = {}
-            bond_stereos: dict[Any, Any] = {}
 
             for atom, stereo in graph.atom_stereo.items():
                 atom_stereos[atom] = {
@@ -81,13 +80,12 @@ class JSONHandler:
             if atom_stereos:
                 data["Atom Stereo"] = atom_stereos
 
-            for bond_fset, stereo in graph.bond_stereo.items():
-                bond_key = json.dumps(sorted(bond_fset))
-                bond_stereos[bond_key] = {
-                    stereo.__class__.__name__: (stereo.atoms, stereo.parity)
-                }
+            bond_stereos = []
+            for bond, stereo in graph.bond_stereo.items():
+                descriptor = {type(stereo).__name__: (stereo.atoms, stereo.parity)}
+                bond_stereos.append((sorted(bond), descriptor))
             if bond_stereos:
-                data["Bond Stereo"] = bond_stereos
+                data["Bond Stereo"] = sorted(bond_stereos)
 
         if isinstance(graph, StereoCondensedReactionGraph):
             atom_changes: dict[Any, Any] = {}
@@ -107,9 +105,8 @@ class JSONHandler:
             if atom_changes:
                 data["Atom Stereo Changes"] = atom_changes
 
-            bond_changes: dict[Any, Any] = {}
-            for bond_fset, change_dict in graph.bond_stereo_changes.items():
-                bond_key = json.dumps(sorted(bond_fset))
+            bond_changes = []
+            for bond, change_dict in graph.bond_stereo_changes.items():
                 bond_change_dict: dict[str, Any] = {}
                 for change, stereo in change_dict.items():
                     if stereo is not None:
@@ -120,9 +117,9 @@ class JSONHandler:
                             )
                         }
                 if bond_change_dict:
-                    bond_changes[bond_key] = bond_change_dict
+                    bond_changes.append((sorted(bond), bond_change_dict))
             if bond_changes:
-                data["Bond Stereo Changes"] = bond_changes
+                data["Bond Stereo Changes"] = sorted(bond_changes)
 
         return {graph_type: data}
 
@@ -131,13 +128,16 @@ class JSONHandler:
         return json.dumps(cls.as_dict(graph))
 
     @staticmethod
-    def _stereo_from_payload(payload: Any):
+    def _stereo_from_payload(payload: Any, bond: list[int] | None = None):
         if not payload:
             return None
         class_name, (atoms, parity) = next(iter(payload.items()))
         stereo_cls = STEREO_CLASSES[class_name]
         stereo_atoms = tuple(None if atom is None else int(atom) for atom in atoms)
-        return stereo_cls(stereo_atoms, parity)
+        stereo = stereo_cls(stereo_atoms, parity)
+        if bond is not None and stereo.bond != frozenset(bond):
+            raise ValueError(f"Stereo descriptor does not match bond {bond}")
+        return stereo
 
     @classmethod
     def json_deserialize(cls, payload: str, freeze: bool = True) -> MolGraph:
@@ -181,8 +181,8 @@ class JSONHandler:
                 if stereo_obj is not None:
                     graph.set_atom_stereo(stereo_obj)
 
-            for entry in graph_payload.get("Bond Stereo", {}).values():
-                stereo_obj = cls._stereo_from_payload(entry)
+            for bond, entry in graph_payload.get("Bond Stereo", []):
+                stereo_obj = cls._stereo_from_payload(entry, bond)
                 if stereo_obj is not None:
                     graph.set_bond_stereo(stereo_obj)
 
@@ -198,10 +198,10 @@ class JSONHandler:
                         fleeting=fleeting,
                     )
 
-            for change_dict in graph_payload.get("Bond Stereo Changes", {}).values():
-                broken = cls._stereo_from_payload(change_dict.get("BROKEN"))
-                formed = cls._stereo_from_payload(change_dict.get("FORMED"))
-                fleeting = cls._stereo_from_payload(change_dict.get("FLEETING"))
+            for bond, change_dict in graph_payload.get("Bond Stereo Changes", []):
+                broken = cls._stereo_from_payload(change_dict.get("BROKEN"), bond)
+                formed = cls._stereo_from_payload(change_dict.get("FORMED"), bond)
+                fleeting = cls._stereo_from_payload(change_dict.get("FLEETING"), bond)
                 if any((broken, formed, fleeting)):
                     graph.set_bond_stereo_change(
                         broken=broken,
