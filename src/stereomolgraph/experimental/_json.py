@@ -43,8 +43,8 @@ STEREO_CLASSES: dict[str, type] = {
 class JSONHandler:
     """Serialize and deserialize StereoMolGraph-related graphs to JSON.
 
-    Atom and bond attributes pair an atom ID or bond endpoints with a JSON
-    object. Elements and reaction bond changes are stored in the topology.
+    Each atom is [ID, symbol] or [ID, symbol, isotope mass number].
+    Additional atom and bond attributes pair an ID or endpoints with a JSON object.
     """
 
     @staticmethod
@@ -54,7 +54,10 @@ class JSONHandler:
         data: dict[str, Any] = {"Atoms": [], "Bonds": []}
         for atom in sorted(graph.atoms):
             attrs = dict(graph.get_atom_attributes(atom))
-            data["Atoms"].append((atom, SYMBOLS[attrs.pop("atom_type")]))
+            entry = [atom, SYMBOLS[attrs.pop("atom_type")]]
+            if isotope := attrs.pop("isotope", 0):
+                entry.append(isotope)
+            data["Atoms"].append(entry)
             if attrs:
                 data.setdefault("Atom Attributes", []).append((atom, attrs))
 
@@ -148,8 +151,8 @@ class JSONHandler:
 
         graph = graph_cls()
 
-        for atom_id, atom_type in graph_payload.get("Atoms", []):
-            graph.add_atom(int(atom_id), atom_type)
+        for atom_id, atom_type, *isotope in graph_payload.get("Atoms", []):
+            graph.add_atom(int(atom_id), atom_type, *isotope)
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))
@@ -163,8 +166,8 @@ class JSONHandler:
                 graph.add_fleeting_bond(*map(int, bond_entry))
 
         for atom, attrs in graph_payload.get("Atom Attributes", []):
-            if "atom_type" in attrs:
-                raise ValueError("Atom types belong in the Atoms section")
+            if "atom_type" in attrs or "isotope" in attrs:
+                raise ValueError("Atom types and isotopes belong in the Atoms section")
             for name, value in attrs.items():
                 graph.set_atom_attribute(atom, name, value)
 

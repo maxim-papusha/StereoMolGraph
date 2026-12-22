@@ -200,8 +200,12 @@ def test_json_roundtrip_atom_and_bond_attributes(graph_type: type[MolGraph]) -> 
         graph.set_bond_attribute(8, 3, "reaction", "custom")
 
     serialized = JSONHandler.json_serialize(graph.freeze())
+    payload = json.loads(serialized)[graph_type.__name__]
+    assert payload["Atoms"] == [[0, "F"], [3, "H"], [5, "H", 2], [8, "C", 13]]
+    assert payload["Atom Attributes"] == [
+        [8, {"charge": -1, "metadata": {"labels": ["carbon", None]}}]
+    ]
     if isinstance(graph, CondensedReactionGraph):
-        payload = json.loads(serialized)[graph_type.__name__]
         assert payload["Fleeting Bonds"] == [[3, 5]]
         assert [3, 5] not in payload["Bonds"]
     restored = JSONHandler.json_deserialize(serialized)
