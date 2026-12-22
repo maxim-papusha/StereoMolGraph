@@ -63,6 +63,10 @@ def test_isotope_defaults_and_validation():
     graph = MolGraph()
     graph.add_atom(0, "C")
     assert graph.get_atom_isotope(0) == 0
+    with pytest.raises(KeyError, match="99"):
+        graph.get_atom_isotope(99)
+    assert not graph.has_atom(99)
+    assert graph.atom_types == (6,)
 
     graph.set_atom_attribute(0, "isotope", 13)
     assert graph.isotopes == (13,)

@@ -281,7 +281,10 @@ class MolGraph:
 
         :raises KeyError: Atom not in graph.
         """
-        return self._atom_attrs[atom].get("isotope", 0)
+        attrs = self._atom_attrs.get(atom)
+        if attrs is None:
+            raise KeyError(atom)
+        return attrs.get("isotope", 0)
 
     def set_atom_attribute(self, atom: AtomId, attr: str, value: Any):
         """
