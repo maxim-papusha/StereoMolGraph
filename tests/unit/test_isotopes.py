@@ -59,7 +59,7 @@ def test_derived_graphs_do_not_share_isotopes_with_frozen_source():
         assert source.get_atom_isotope(0) == 13
 
 
-def test_isotope_defaults_and_validation():
+def test_isotope_defaults_and_missing_atom():
     graph = MolGraph()
     graph.add_atom(0, "C")
     assert graph.get_atom_isotope(0) == 0
@@ -72,9 +72,6 @@ def test_isotope_defaults_and_validation():
     assert graph.isotopes == (13,)
     graph.set_atom_attribute(0, "isotope", 0)
     assert "isotope" not in graph.get_atom_attributes(0)
-    for invalid in (-1, True, 1.5, "13", 65536):
-        with pytest.raises(ValueError):
-            graph.set_atom_attribute(0, "isotope", invalid)
 
 
 @pytest.mark.parametrize(

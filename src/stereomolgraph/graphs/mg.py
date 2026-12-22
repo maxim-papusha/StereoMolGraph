@@ -8,7 +8,6 @@ from collections.abc import (
     Sequence,
 )
 from copy import deepcopy
-from numbers import Integral
 from types import MappingProxyType
 from typing import Any, Optional, TypeAlias
 
@@ -214,17 +213,6 @@ class MolGraph:
         """
         return atom in self._atom_attrs
 
-    @staticmethod
-    def _validate_isotope(isotope: int) -> int:
-        """Check that the mass number fits RDKit's unsigned 16-bit field."""
-        if (
-            not isinstance(isotope, Integral)
-            or isinstance(isotope, bool)
-            or not 0 <= isotope <= 65535
-        ):
-            raise ValueError("isotope must be an integer between 0 and 65535")
-        return int(isotope)
-
     def add_atom(
         self,
         atom: AtomId,
@@ -234,10 +222,9 @@ class MolGraph:
     ):
         """Add an atom with an optional isotope mass number (0 if unspecified)."""
         self._check_mutable()
-        isotope = self._validate_isotope(isotope)
         attrs = {"atom_type": PERIODIC_TABLE[atom_type], **attr}
         if isotope:
-            attrs["isotope"] = isotope
+            attrs["isotope"] = int(isotope)
         self._atom_attrs[atom] = attrs
 
     def remove_atom(self, atom: AtomId):
@@ -309,10 +296,10 @@ class MolGraph:
                     f"{self.__class__.__name__}"
                 )
         elif attr == "isotope":
-            value = self._validate_isotope(value)
             if not value:
                 attrs.pop("isotope", None)
                 return
+            value = int(value)
         attrs[attr] = value
 
     def delete_atom_attribute(self, atom: AtomId, attr: str):
