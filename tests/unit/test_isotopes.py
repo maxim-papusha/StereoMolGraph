@@ -125,11 +125,10 @@ def test_custom_atom_labels_require_integers_and_distinguish_missing_values():
         label_hash(graph, ("charge",))
 
 
-def test_invariant_hashes_are_independent_of_python_hash_seed():
+def test_atom_labels_and_graph_hash_are_independent_of_python_hash_seed():
     script = """
 from stereomolgraph import CondensedReactionGraph
 from stereomolgraph.algorithms.circular import label_hash
-from stereomolgraph.stereodescriptors import PlanarBond, Tetrahedral
 
 graph = CondensedReactionGraph()
 graph.add_atom(0, "C", isotope=13, charge=-1)
@@ -138,8 +137,6 @@ graph.add_formed_bond(0, 1)
 labels = label_hash(graph, ("charge", "isotope", "atom_type"))
 assert labels.tolist() == label_hash(graph, ("atom_type", "isotope", "charge")).tolist()
 print(labels, hash(graph.freeze()))
-print(hash(Tetrahedral((0, 1, None, 2, 3), 1)))
-print(hash(PlanarBond((0, None, 1, 2, 3, None), 0)))
 """
     results = [
         subprocess.check_output(

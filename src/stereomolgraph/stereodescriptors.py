@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sys
 from functools import cache
-from math import inf
 from typing import (
     TYPE_CHECKING,
     Final,
@@ -12,10 +11,6 @@ from typing import (
     cast,
     runtime_checkable,
 )
-
-import numpy as np
-
-from stereomolgraph.algorithms.circular import _numpy_int_tuple_hash
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -267,26 +262,16 @@ class _StereoMixin(Generic[A, P]):
         return atoms in self._perm_atoms()
 
     def __hash__(self) -> int:
-        if self.parity not in (None, 0, 1, -1):
-            raise RuntimeError("Something is wrong with parity")
+        orderings = frozenset(self._perm_atoms())
+        if self.parity in (None, 0):
+            return hash(orderings)
 
-        # Normalize the signed configuration and choose one equivalent ordering.
-        orderings = self._perm_atoms(inverted=self.parity == -1)
-        if None in self.atoms:
-            ordering = min(
-                orderings,
-                key=lambda atoms: tuple(-inf if a is None else a for a in atoms),
-            )
-        else:
-            ordering = min(orderings)
-
-        # Atom IDs may be negative or larger than int64. Track missing slots
-        # separately and use the low 64 bits of each ID for the tuple hash.
-        parity = 2 if self.parity is None else abs(self.parity)
-        missing = sum(1 << i for i, atom in enumerate(ordering) if atom is None)
-        ids = [0 if atom is None else int(atom) % (1 << 64) for atom in ordering]
-        values = np.array([parity, missing, *ids], dtype=np.uint64)
-        return int(_numpy_int_tuple_hash(values.view(np.int64)))
+        mirror_orderings = frozenset(self._perm_atoms(inverted=True))
+        if self.parity == 1:
+            return hash((orderings, mirror_orderings))
+        if self.parity == -1:
+            return hash((mirror_orderings, orderings))
+        raise RuntimeError("Something is wrong with parity")
 
 
 class Tetrahedral(
