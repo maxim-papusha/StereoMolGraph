@@ -6,10 +6,8 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
-from stereomolgraph.stereodescriptors import Allene
-
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterator, Sequence
     from typing import Literal, TypeVar
 
     from stereomolgraph.graphs import (
@@ -210,7 +208,6 @@ def circular_stereo_generator(
     id_arr_dict[-1] = None
 
     grouped_atom_stereo: dict = defaultdict(list)
-    allene_atoms = []
     atoms_with_atom_stereo: set[int] = set()
     atoms_with_bond_stereo: set[int] = set()
 
@@ -240,11 +237,6 @@ def circular_stereo_generator(
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
             )
 
-            if isinstance(stereo, Allene):
-                # The center also takes part in ordinary neighbor aggregation.
-                allene_atoms.append([arr_id_dict[a] for a in nbr_atoms])
-                continue
-
             grouped_atom_stereo[stereo.PERMUTATION_GROUP].append((atom, nbr_atoms))
 
             atoms_with_atom_stereo.add(atom)
@@ -262,7 +254,7 @@ def circular_stereo_generator(
 
     atoms_without_atom_stereo = set(smg.atoms) - atoms_with_atom_stereo
 
-    # Neighbors of atoms without one-bond stereo (including allene centers)
+    # Atoms without an atom-stereo descriptor have no stereo: their neighbors
     # form an unordered multiset, hashed directly instead of enumerating the
     # full permutation group (infeasible for high coordination). Atoms with the
     # same number of neighbors are grouped for vectorized multiset hashing.
@@ -312,13 +304,6 @@ def circular_stereo_generator(
                 i_atom_stereo[stereo_id : stereo_id + 1]
             )
             # by reference
-
-    if allene_atoms:
-        axes = np.array(allene_atoms, dtype=np.int16)
-        allene_ids = axes[:, 0]
-        allene_permutations = axes[:, Allene.PERMUTATION_GROUP]
-        perm_hashes = np.empty(allene_permutations.shape[:2], dtype=np.int64)
-        allene_pairs = np.empty((len(axes), 2), dtype=np.int64)
 
     # no_stereo atoms: one direct multiset-hash descriptor each
     i_no_stereo = []
@@ -411,12 +396,6 @@ def circular_stereo_generator(
             pair[:, 1] = atom_hash[ids]
             _numpy_int_tuple_hash(pair, out=d)
 
-        if allene_atoms:
-            # At radius r, use the ligand colors from r-2 and save r-1 for next time.
-            if count >= 2:
-                numpy_int_multiset_hash(perm_hashes, out=allene_pairs[:, 1])
-            _numpy_int_tuple_hash(atom_hash[allene_permutations], out=perm_hashes)
-
         # bond stereo
         if count != 0:
             for perm_atoms, b_perm_nbrs, b_perm, b in zip(
@@ -436,11 +415,6 @@ def circular_stereo_generator(
                 [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
             )
             atom_hash[atoms] = numpy_int_multiset_hash(i_stereo)
-
-        if allene_atoms and count >= 2:
-            allene_pairs[:, 0] = atom_hash[allene_ids]
-            atom_hash[allene_ids] = _numpy_int_tuple_hash(allene_pairs)
-
         atom_hash_view = atom_hash[:-1].view()
         atom_hash_view.setflags(write=False)
         assert n_atoms == len(atom_hash_view)
@@ -534,7 +508,7 @@ def _color_refine(
     atom_hash = next(sm_generator)
     n_atom_classes = np.unique(atom_hash).shape[0]
 
-    counter = itertools.count(1, 1) if max_iter is None else range(max_iter)
+    counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
     for _ in counter:
         atom_hash = next(sm_generator)
         new_n_classes = np.unique(atom_hash).shape[0]
@@ -569,48 +543,11 @@ def color_refine_mg(
     )
 
 
-def _has_specified_allene(descriptors: Iterable[AtomStereo | None]) -> bool:
-    return any(
-        isinstance(stereo, Allene) and stereo.parity is not None
-        for stereo in descriptors
-    )
-
-
-def _refine_allene_colors(
-    components: tuple[StereoMolGraph, ...],
-    max_iter: int | None,
-    atom_labels: np.ndarray | None,
-) -> np.ndarray:
-    # Combined reaction colors can stabilize before the individual components.
-    layers = [circular_stereo_generator(g, atom_labels) for g in components]
-    previous = None
-    stable = 0
-    for radius, colors in enumerate(zip(*layers)):
-        if max_iter is not None and radius >= max_iter:
-            break
-        counts = tuple(np.unique(c).size for c in colors)
-        if previous is not None and any(n < p for n, p in zip(counts, previous)):
-            raise RuntimeError("Number of atom classes decreased.")
-        # A ligand split can reach the allene center two rounds later.
-        stable = stable + 1 if counts == previous else 0
-        if stable == 2:
-            break
-        previous = counts
-
-    if len(colors) == 1:
-        return colors[0]
-    hashed = _numpy_int_tuple_hash(np.column_stack(colors))
-    hashed.setflags(write=False)
-    return hashed
-
-
 def color_refine_smg(
     graph: StereoMolGraph,
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    if _has_specified_allene(graph.atom_stereo.values()):
-        return _refine_allene_colors((graph,), max_iter, atom_labels)
     return _color_refine(
         graph=graph,
         generator=circular_stereo_generator,
@@ -637,13 +574,6 @@ def color_refine_scrg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    if _has_specified_allene(graph.atom_stereo.values()) or any(
-        _has_specified_allene(changes.values())
-        for changes in graph.atom_stereo_changes.values()
-    ):
-        ts = graph.ts(infer_non_fleeting_stereo=False)
-        components = (graph.reactant(), graph.product(), ts)
-        return _refine_allene_colors(components, max_iter, atom_labels)
     return _color_refine(
         graph=graph,
         generator=reaction_circular_stereo_generator,

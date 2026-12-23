@@ -320,7 +320,7 @@ class Tetrahedral(
 class Allene(
     _StereoMixin[tuple[int, int, int, OInt, OInt, OInt, OInt], ChiralParity],
 ):
-    """Axial C=C=C stereochemistry, detectable at radius two or later.
+    """Axial C=C=C stereochemistry.
 
     Order atoms as ``(center, left, right, L1, L2, R1, R2)`` with ``None`` for
     implicit H. Swapping the ligands at one end inverts the parity.

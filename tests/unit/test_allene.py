@@ -1,12 +1,9 @@
-import numpy as np
 import pytest
 from rdkit import Chem
 
 from stereomolgraph import StereoCondensedReactionGraph, StereoMolGraph
-from stereomolgraph.algorithms.circular import color_refine_smg
 from stereomolgraph.experimental import JSONHandler
 from stereomolgraph.graph2rdmol import stereo_condensed_reaction_graph_to_rdmol
-from stereomolgraph.graphs.crg import Change
 from stereomolgraph.stereodescriptors import Allene
 
 
@@ -96,37 +93,14 @@ def test_allene_json_roundtrip_after_relabeling():
     assert restored.get_atom_stereo(11) == Allene((11, 0, 7, 42, None, -4, 99), 1)
 
 
-@pytest.mark.parametrize(
-    "smiles, first_chiral_radius",
-    [("FC(Cl)=C=C(Br)I", 2), ("FCCC(CCCCl)=C=C(Br)I", 4)],
-)
-def test_allene_aggregation_radius(smiles, first_chiral_radius):
-    graph, center = _allene(smiles)
-    plain = graph.copy()
-    plain.delete_atom_stereo(center)
-    np.testing.assert_array_equal(
-        color_refine_smg(graph, 1), color_refine_smg(plain, 1)
-    )
-    mirror = graph.enantiomer()
-    np.testing.assert_array_equal(
-        color_refine_smg(graph, first_chiral_radius - 1),
-        color_refine_smg(mirror, first_chiral_radius - 1),
-    )
-    left = color_refine_smg(graph, first_chiral_radius)
-    right = color_refine_smg(mirror, first_chiral_radius)
-    assert left[center] != right[center]
-    assert hash(graph.freeze()) != hash(mirror.freeze())
-
-
 def test_allene_stereo_change():
     graph, center = _allene("FCCCC(CCCCl)=C=C(Br)I")
+    assert graph != graph.enantiomer()
     reaction = StereoCondensedReactionGraph(graph)
     stereo = reaction.get_atom_stereo(center)
     reaction.delete_atom_stereo(center)
     reaction.set_atom_stereo_change(formed=stereo)
-    # Ring opening makes the combined colors unique before product parity appears.
-    reaction.add_bond(1, 3, reaction=Change.BROKEN)
-    assert hash(reaction.freeze()) != hash(reaction.enantiomer().freeze())
+    assert reaction != reaction.enantiomer()
 
 
 def test_allene_ligand_replacement():

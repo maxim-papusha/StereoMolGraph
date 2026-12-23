@@ -3,7 +3,7 @@
 
 ## [unreleased]
 
-- Support allene stereochemistry in RDKit, JSON and circular stereo fingerprints.
+- Support allene stereochemistry in RDKit and JSON.
   RDKit import keeps the input molecule's stereo and skips entire resonance
   forms that create, remove or move an allene axis.
 - Add `includes()` for matching undefined stereo.
