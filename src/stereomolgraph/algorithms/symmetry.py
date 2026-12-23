@@ -70,26 +70,28 @@ def get_automorphism_classes(
     return {item: set(classes[find(item)]) for item in items}
 
 
+def _automorphisms(
+    graph: StereoMolGraph,
+    mappings: Iterable[Mapping[AtomId, AtomId]] | None,
+    prune: bool,
+) -> Iterable[Mapping[AtomId, AtomId]]:
+    if mappings is not None:
+        return mappings
+    if prune:
+        return _automorphism_generators(graph)
+    return vf2pp_all_isomorphisms(graph, graph, stereo=True)
+
+
 def atom_automorphism_classes(
     smg: StereoMolGraph,
     mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
     *,
     prune_automorphisms: bool = False,
 ) -> dict[AtomId, set[AtomId]]:
-    """Return atoms grouped by orbit under stereo-preserving automorphisms.
-
-    Enable pruning to use generators. Supplied mappings take precedence.
-    """
-    if mappings is None:
-        mappings = (
-            _automorphism_generators(smg)
-            if prune_automorphisms
-            else vf2pp_all_isomorphisms(smg, smg, stereo=True)
-        )
-
+    """Group atoms by orbit. Supplied mappings take precedence over pruning."""
     return get_automorphism_classes(
         smg.atoms,
-        mappings,
+        _automorphisms(smg, mappings, prune_automorphisms),
         lambda atom, mapping: mapping[atom],
     )
 
@@ -100,57 +102,51 @@ def bond_automorphism_classes(
     *,
     prune_automorphisms: bool = False,
 ) -> dict[Bond, set[Bond]]:
-    """Return bonds grouped by orbit under stereo-preserving automorphisms.
-
-    Enable pruning to use generators. Supplied mappings take precedence.
-    """
-    if mappings is None:
-        mappings = (
-            _automorphism_generators(smg)
-            if prune_automorphisms
-            else vf2pp_all_isomorphisms(smg, smg, stereo=True)
-        )
-
-    classes = get_automorphism_classes(
-        {bond for bond in smg.bonds},
-        mappings,
+    """Group bonds by orbit. Supplied mappings take precedence over pruning."""
+    # External symmetry uses this set order to select reference bonds.
+    return get_automorphism_classes(
+        set(smg.bonds),
+        _automorphisms(smg, mappings, prune_automorphisms),
         lambda bond, mapping: Bond(mapping[atom] for atom in bond),
     )
 
-    return classes
+
+def _group_order(generators: Sequence[Mapping[AtomId, AtomId]]) -> int:
+    """Multiply successive orbit sizes in the VF2++ atom insertion order."""
+    if not generators:
+        return 1
+    order = 1
+    for atom in generators[0]:
+        if any(p[atom] != atom for p in generators):
+            order *= len(stabilizer_orbit([atom], generators))
+            generators = [p for p in generators if p[atom] == atom]
+    return order
 
 
 def symmetry_number(
     graph: StereoMolGraph, atom_labels=None, *, prune_automorphisms: bool = False
 ) -> int:
-    """Count stereo-preserving molecular automorphisms.
-
-    With pruning, multiply stabilizer orbit sizes instead of enumerating matches.
-    """
+    """Count stereo-preserving automorphisms by enumeration or stabilizer orbits."""
     if atom_labels is None and graph.atoms:
         atom_labels = color_refine_smg(graph)
-    if not prune_automorphisms:
-        labels = (atom_labels, atom_labels) if atom_labels is not None else None
-        return sum(
-            1
-            for _ in vf2pp_all_isomorphisms(
-                graph, graph, stereo=True, atom_labels=labels
-            )
-        )
+    if prune_automorphisms:
+        return _group_order(_automorphism_generators(graph, atom_labels=atom_labels))
 
-    return _group_order(list(_automorphism_generators(graph, atom_labels=atom_labels)))
+    labels = (atom_labels, atom_labels) if atom_labels is not None else None
+    matches = vf2pp_all_isomorphisms(graph, graph, stereo=True, atom_labels=labels)
+    return sum(1 for _ in matches)
 
 
-def _group_order(generators: Sequence[Mapping[AtomId, AtomId]]) -> int:
-    """Multiply successive orbit sizes along the strong generators' base."""
-    size = 1
-    if generators:
-        # Mapping insertion order is the search order of the strong generators.
-        for atom in generators[0]:
-            if any(perm[atom] != atom for perm in generators):
-                size *= len(stabilizer_orbit([atom], generators))
-                generators = [perm for perm in generators if perm[atom] == atom]
-    return size
+def _bond_sides(
+    graph: StereoMolGraph, bond: Bond
+) -> tuple[AtomId, AtomId, tuple[AtomId, ...], tuple[AtomId, ...]]:
+    """Put the end with fewer substituents first, keeping the order on ties."""
+    a, b = bond
+    left = tuple(x for x in graph.bonded_to(a) if x != b)
+    right = tuple(x for x in graph.bonded_to(b) if x != a)
+    if len(left) > len(right):
+        return b, a, right, left
+    return a, b, left, right
 
 
 def _map_bond_stereo(stereo: RigidBond, mapping: Mapping[AtomId, AtomId]) -> RigidBond:
@@ -158,6 +154,15 @@ def _map_bond_stereo(stereo: RigidBond, mapping: Mapping[AtomId, AtomId]) -> Rig
         atoms=tuple(mapping[a] if a is not None else None for a in stereo.atoms),
         parity=stereo.parity,
     )
+
+
+_BOND_ORIENTATIONS = {
+    (1, 2): (RigidBond12, 0),
+    (1, 3): (RigidBond13, 1),
+    (2, 2): (PlanarBond, 0),
+    (2, 3): (RigidBond23, 1),
+    (3, 3): (RigidBond33, 1),
+}
 
 
 def bond_symmetry_number(
@@ -175,43 +180,25 @@ def bond_symmetry_number(
     if Bond(bond) not in graph.bonds:
         raise ValueError("Bond has to be part of the graph")
 
-    a1, a2 = bond
-
-    nbrs1 = tuple(a for a in graph.bonded_to(a1) if a != a2)
-    nbrs2 = tuple(a for a in graph.bonded_to(a2) if a != a1)
-
-    if len(nbrs1) == 0 or len(nbrs2) == 0:
+    a, b, left, right = _bond_sides(graph, bond)
+    if not left:
         return 1
 
-    if len(nbrs1) > len(nbrs2):
-        a1, a2 = a2, a1
-        nbrs1, nbrs2 = nbrs2, nbrs1
-
-    if len(nbrs1) == 3 and len(nbrs2) == 3:
-        s = RigidBond33(atoms=(*nbrs1, a1, a2, *nbrs2), parity=1)
-    elif len(nbrs1) == 2 and len(nbrs2) == 3:
-        s = RigidBond23(atoms=(*nbrs1, a1, a2, *nbrs2), parity=1)
-    elif len(nbrs1) == 1 and len(nbrs2) == 3:
-        s = RigidBond13(atoms=(*nbrs1, a1, a2, *nbrs2), parity=1)
-    elif len(nbrs1) == 2 and len(nbrs2) == 2:
-        s = PlanarBond(atoms=(*nbrs1, a1, a2, *nbrs2), parity=0)
-    elif len(nbrs1) == 1 and len(nbrs2) == 2:
-        s = RigidBond12(atoms=(*nbrs1, a1, a2, *nbrs2), parity=0)
-    else:
-        raise NotImplementedError(
-            "Bonds with more than 3 substituents are not supported"
-        )
+    sizes = len(left), len(right)
+    if sizes not in _BOND_ORIENTATIONS:
+        raise NotImplementedError(f"Unsupported bond substituent counts {sizes}")
+    descriptor, parity = _BOND_ORIENTATIONS[sizes]
+    reference = descriptor((*left, a, b, *right), parity)
 
     if mappings is None and prune_automorphisms:
-        # Filtering whole-molecule generators would miss products that fix
-        # both ends. Distinct labels generate the endpoint stabilizer directly.
+        # Distinguish both endpoints. Filtering whole-molecule generators
+        # would miss products that fix the endpoints.
         labels = label_hash(graph)
-        positions = {atom: i for i, atom in enumerate(graph.atoms)}
-        marker = int(labels.max()) + 1
-        labels[positions[a1]], labels[positions[a2]] = marker, marker + 1
-        generators = list(_automorphism_generators(graph, atom_labels=labels))
-        orbit = {s}
-        pending = [s]
+        atoms = list(graph.atoms)
+        labels[atoms.index(a)], labels[atoms.index(b)] = -1, -2
+        generators = _automorphism_generators(graph, atom_labels=labels)
+        orbit = {reference}
+        pending = [reference]
         while pending:
             orientation = pending.pop()
             for generator in generators:
@@ -223,23 +210,49 @@ def bond_symmetry_number(
 
     if mappings is None:
         mappings = vf2pp_all_isomorphisms(graph, graph, stereo=True)
-    unique_reorderings: set[RigidBond] = set()
+    return len(
+        {
+            _map_bond_stereo(reference, p)
+            for p in mappings
+            if p[a] == a
+            and p[b] == b
+            and all(p[x] in left for x in left)
+            and all(p[x] in right for x in right)
+        }
+    )
 
-    for mapping in mappings:
-        if mapping[a1] != a1 or mapping[a2] != a2:
-            continue
-        map_nrbrs1 = tuple(mapping[nbr] for nbr in nbrs1)
-        map_nrbrs2 = tuple(mapping[nbr] for nbr in nbrs2)
 
-        if any(map_nrbr not in nbrs1 for map_nrbr in map_nrbrs1) or any(
-            map_nrbr not in nbrs2 for map_nrbr in map_nrbrs2
-        ):
-            continue
+def _rigid_orientation(graph: StereoMolGraph, bond: Bond) -> RigidBond | None:
+    """Assign one reference orientation for a class of equivalent bonds."""
+    if graph.get_bond_stereo(bond) is not None:
+        return None
+    a, b, left, _ = _bond_sides(graph, bond)
+    if len(left) < 2:
+        return None
 
-        reordering = type(s)(atoms=(*map_nrbrs1, a1, a2, *map_nrbrs2), parity=1)
-        unique_reorderings.add(reordering)
+    first, second = graph.get_atom_stereo(a), graph.get_atom_stereo(b)
+    if not isinstance(second, Tetrahedral):
+        return None
 
-    return len(unique_reorderings)
+    def neighbors(stereo: Tetrahedral, opposite: AtomId) -> tuple[OInt, ...]:
+        for atoms in stereo._perm_atoms():
+            if atoms[1] == opposite:
+                return atoms[2:]
+        raise ValueError(f"Could not order neighbors of atom {stereo.central_atom}")
+
+    if isinstance(first, Tetrahedral):
+        # View the tetrahedra from opposite ends of the bond.
+        assert first.parity is not None and second.parity is not None
+        left3, right3 = neighbors(first, b), neighbors(second, a)
+        if first.parity == -1:
+            left3 = left3[::-1]
+        if second.parity == 1:
+            right3 = right3[::-1]
+        return RigidBond33((*left3, a, b, *right3), first.parity * second.parity)
+    if len(left) == 2:
+        right3 = neighbors(second, a)
+        return RigidBond23((*left, a, b, *reversed(right3)), second.parity)
+    return None
 
 
 def external_symmetry_number(
@@ -258,125 +271,36 @@ def external_symmetry_number(
         raise ValueError("Stereodescriptor parity has to be assigned")
 
     prune = prune_automorphisms and mappings is None
-    if mappings is None:
-        mappings = (
-            _automorphism_generators(graph)
-            if prune
-            else vf2pp_all_isomorphisms(graph, graph, stereo=True)
-        )
-    permutations = list(mappings)
-    bond_eq_classes = bond_automorphism_classes(graph, permutations)
-
-    def ordered_tetrahedral_neighbors(
-        stereo: Tetrahedral,
-        bonded_atom: AtomId,
-        *,
-        is_left: bool,
-    ) -> tuple[OInt, OInt, OInt]:
-        for permuted_atoms in stereo._perm_atoms():
-            if permuted_atoms[1] != bonded_atom:
-                continue
-
-            ordered_neighbors = (
-                permuted_atoms[2],
-                permuted_atoms[3],
-                permuted_atoms[4],
-            )
-            if (is_left and stereo.parity == 1) or (
-                not is_left and stereo.parity == -1
-            ):
-                return ordered_neighbors
-
-            return (
-                ordered_neighbors[2],
-                ordered_neighbors[1],
-                ordered_neighbors[0],
-            )
-
-        raise ValueError(
-            f"Could not order tetrahedral neighbors for atom {stereo.central_atom}"
-        )
-
-    rigid_bonds: dict[Bond, RigidBond] = {}
-
-    # 1. Loop over bond equivalence classes
-    for eq_cls in {frozenset(eq_cls) for eq_cls in bond_eq_classes.values()}:
-        eq_bonds = tuple(eq_cls)
-        eq_cls_iterator = iter(eq_bonds)
-
-        # a. Atoms a1, a2 in the first bond of the equivalence class
-        a1, a2 = next(eq_cls_iterator)
-
-        # b. If there is already bond stereochemistry, skip this equivalence class
-        if graph.get_bond_stereo({a1, a2}) is not None:
+    permutations = list(_automorphisms(graph, mappings, prune))
+    classes = bond_automorphism_classes(graph, permutations)
+    rigid: list[RigidBond] = []
+    for group in {frozenset(c) for c in classes.values()}:
+        source, *targets = group
+        reference = _rigid_orientation(graph, source)
+        if reference is None:
             continue
-
-        # c. Determine the neighbors external to the bond
-        nbrs1 = tuple(a for a in graph.bonded_to(a1) if a != a2)
-        nbrs2 = tuple(a for a in graph.bonded_to(a2) if a != a1)
-        if len(nbrs1) > len(nbrs2):
-            a1, a2 = a2, a1
-            nbrs1, nbrs2 = nbrs2, nbrs1
-
-        if len(nbrs1) < 2:
-            continue
-
-        # d. Get the stereochemistry of the atoms
-        stereo1 = graph.get_atom_stereo(a1)
-        stereo2 = graph.get_atom_stereo(a2)
-        hb: RigidBond | None = None
-
-        # e. Assign RigidBond33 for two tetrahedral atoms
-        if isinstance(stereo1, Tetrahedral) and isinstance(stereo2, Tetrahedral):
-            assert stereo1.parity is not None and stereo2.parity is not None
-            parity = stereo1.parity * stereo2.parity
-
-            # i. Form RigidBond33, ordering external neighbors consistently
-            #    with the tetrahedral stereochemistry
-            left3 = ordered_tetrahedral_neighbors(stereo1, a2, is_left=True)
-            right3 = ordered_tetrahedral_neighbors(stereo2, a1, is_left=False)
-            hb = RigidBond33(atoms=(*left3, a1, a2, *right3), parity=parity)
-
-        # f. Assign RigidBond23 for an sp2 and a tetrahedral atom
-        elif len(nbrs1) == 2 and isinstance(stereo2, Tetrahedral):
-            # i. Get the right neighbors in an order consistent with their parity
-            # (Reverse the order of the external neighbors since the parity is opposite)
-            right5 = next(
-                (a1, a2, *reversed(p[2:])) for p in stereo2._perm_atoms() if p[1] == a1
-            )
-            # i. If both external neighbors of a1 have orbits of length 2
-            hb = RigidBond23(atoms=(*nbrs1, *right5), parity=stereo2.parity)
-
-        if hb is None:
-            continue
-
-        source = hb.bond
-        rigid_bonds[source] = hb
-        for eq_bond in eq_cls_iterator:
-            # The exhaustive algorithm retains the last orientation assigned
-            # to each equivalent bond, which matters for coupled rotations.
+        rigid.append(reference)
+        a, b = source
+        for target in targets:
+            # Coupled rotations depend on the last matching orientation.
             if prune:
-                mapping = _last_bond_automorphism(graph, source, eq_bond)
-                rigid_bonds[eq_bond] = _map_bond_stereo(hb, mapping)
+                mapping = _last_bond_automorphism(graph, source, target)
             else:
-                for mapping in reversed(permutations):
-                    if frozenset((mapping[a1], mapping[a2])) == eq_bond:
-                        rigid_bonds[eq_bond] = _map_bond_stereo(hb, mapping)
-                        break
+                mapping = next(
+                    (p for p in reversed(permutations) if {p[a], p[b]} == target),
+                    None,
+                )
+            if mapping is not None:
+                rigid.append(_map_bond_stereo(reference, mapping))
 
     if prune:
-        if not rigid_bonds or not permutations:
-            return _group_order(permutations)
-        constrained = _automorphism_generators(graph, extra_stereo=rigid_bonds.values())
-        return _group_order(list(constrained))
+        if rigid and permutations:
+            permutations = _automorphism_generators(graph, extra_stereo=rigid)
+        return _group_order(permutations)
 
-    ext_sym_num = sum(
-        all(
-            _map_bond_stereo(hb, mapping) in rigid_bonds.values()
-            for hb in rigid_bonds.values()
-        )
-        for mapping in permutations
+    count = sum(
+        all(_map_bond_stereo(s, p) in rigid for s in rigid) for p in permutations
     )
-    if ext_sym_num == 0:
+    if count == 0:
         raise RuntimeError("External symmetry number is zero, this should not happen")
-    return ext_sym_num
+    return count
