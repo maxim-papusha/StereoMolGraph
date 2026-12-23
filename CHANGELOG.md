@@ -4,7 +4,7 @@
 ## [unreleased]
 
 - Add `includes()` for matching undefined stereo.
-- Allow full VF2++ matches to compare selected atom and bond attributes.
+- Allow full VF2++ matches to compare one additional atom or bond attribute.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.

@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
+from numpy import array_equal, ndarray
+
 from stereomolgraph.algorithms.circular import label_hash
-from stereomolgraph.algorithms._attributes import attribute_matcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator
-    from typing import TypeVar
+    from typing import Any, TypeVar
 
     import numpy as np
 
     from stereomolgraph.graphs import (
         AtomId,
-        CondensedReactionGraph,
         MolGraph,
         StereoCondensedReactionGraph,
         StereoMolGraph,
@@ -284,15 +284,56 @@ def _wrap_all(
     return wrapper
 
 
+def _same_attribute(
+    left: Mapping[str, Any], right: Mapping[str, Any], name: str
+) -> bool:
+    if (name in left) != (name in right):
+        return False
+    a, b = left.get(name), right.get(name)
+    if isinstance(a, ndarray) or isinstance(b, ndarray):
+        return array_equal(a, b)
+    return a == b
+
+
+def _attribute_matcher(
+    g1: MolGraph, g2: MolGraph, atom: str | None, bond: str | None
+) -> Callable[[AtomId, AtomId, _State, _Parameters], bool] | None:
+    """Check each mapped atom and its bonds to previously mapped atoms."""
+    from stereomolgraph.graphs.crg import CondensedReactionGraph
+
+    reaction = isinstance(g1, CondensedReactionGraph) or isinstance(
+        g2, CondensedReactionGraph
+    )
+    if not reaction and atom is None and bond is None:
+        return None
+
+    atoms1, atoms2 = g1.atoms_with_attributes, g2.atoms_with_attributes
+    bonds1, bonds2 = g1.bonds_with_attributes, g2.bonds_with_attributes
+
+    def match(u: AtomId, v: AtomId, state: _State, params: _Parameters) -> bool:
+        if atom is not None and not _same_attribute(atoms1[u], atoms2[v], atom):
+            return False
+        if not reaction and bond is None:
+            return True
+        for n in params.g1_nbrhd[u]:
+            if n not in state.mapping:
+                continue
+            left = bonds1[frozenset((u, n))]
+            right = bonds2.get(frozenset((v, state.mapping[n])))
+            if right is None:
+                return False
+            if reaction and not _same_attribute(left, right, "reaction"):
+                return False
+            if bond is not None and not _same_attribute(left, right, bond):
+                return False
+        return True
+
+    return match
+
+
 def vf2pp_all_isomorphisms(
-    g1: MolGraph
-    | StereoMolGraph
-    | CondensedReactionGraph
-    | StereoCondensedReactionGraph,
-    g2: MolGraph
-    | StereoMolGraph
-    | CondensedReactionGraph
-    | StereoCondensedReactionGraph,
+    g1: MolGraph,
+    g2: MolGraph,
     atom_labels: None
     | tuple[
         np.ndarray[tuple[int], np.dtype[np.int64]],
@@ -302,15 +343,15 @@ def vf2pp_all_isomorphisms(
     stereo_change: bool = False,
     subgraph: bool = False,
     *,
-    atom_attributes: Collection[str] = (),
-    bond_attributes: Collection[str] = (),
+    atom_attribute: str | None = None,
+    bond_attribute: str | None = None,
 ) -> Iterator[dict[AtomId, AtomId]]:
     r"""Find all isomorphisms between two graphs :cite:`papusha2026stereomolgraph`.
 
     For full reaction graphs, mapped bonds must agree on their reaction
     labels even with custom atom labels or stereo checks disabled. Use
     ``stereo=True, stereo_change=True`` to match stereochemistry at each
-    reaction stage. Full-graph matching can also compare selected attributes
+    reaction stage. Full graphs can also match one atom or bond attribute
     by presence and value. NumPy arrays must have the same shape and elements.
 
     :param g1: First graph
@@ -321,33 +362,29 @@ def vf2pp_all_isomorphisms(
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
                      (Currently only limited support and not well tested.)
-    :param atom_attributes: Atom attribute name or names, e.g. ``"charge"``.
-    :param bond_attributes: Bond attribute name or names, e.g. ``"bond_order"``.
-    :raises ValueError: If attribute matching is requested for a subgraph.
+    :param atom_attribute: Optional atom attribute name, e.g. ``"charge"``.
+    :param bond_attribute: Optional bond attribute name, e.g. ``"bond_order"``.
+    :raises ValueError: If both attributes are set or used with subgraph matching.
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
-    if subgraph and (len(atom_attributes) or len(bond_attributes)):
+    if atom_attribute is not None and bond_attribute is not None:
+        raise ValueError("Specify either atom_attribute or bond_attribute.")
+    name = atom_attribute if atom_attribute is not None else bond_attribute
+    if name is not None and not isinstance(name, str):
+        raise TypeError("Expected a single attribute name.")
+    if subgraph and name is not None:
         raise ValueError("Attribute matching requires full graphs.")
 
     normalized_atom_labels = None
     if atom_labels is not None:
-        g1_atom_labels_array, g2_atom_labels_array = atom_labels
-
-        if len(g1_atom_labels_array) != len(g1.atoms):
+        labels1, labels2 = atom_labels
+        if len(labels1) != len(g1) or len(labels2) != len(g2):
             raise ValueError("atom_labels must contain one label for each atom.")
-        if len(g2_atom_labels_array) != len(g2.atoms):
-            raise ValueError("atom_labels must contain one label for each atom.")
-
-        g1_atom_labels_by_atom = {
-            atom: label
-            for atom, label in zip(g1.atoms, g1_atom_labels_array, strict=True)
-        }
-        g2_atom_labels_by_atom = {
-            atom: label
-            for atom, label in zip(g2.atoms, g2_atom_labels_array, strict=True)
-        }
-        normalized_atom_labels = (g1_atom_labels_by_atom, g2_atom_labels_by_atom)
+        normalized_atom_labels = (
+            dict(zip(g1.atoms, labels1, strict=True)),
+            dict(zip(g2.atoms, labels2, strict=True)),
+        )
 
     if params_state := _sanity_check_and_init(
         g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph
@@ -370,7 +407,7 @@ def vf2pp_all_isomorphisms(
         if not g1:
             yield {}
             return
-        if match := attribute_matcher(g1, g2, atom_attributes, bond_attributes):
+        if match := _attribute_matcher(g1, g2, atom_attribute, bond_attribute):
             feasibility_funcs.append(match)
         feasibility_funcs.append(_graph_feasibility)
         if stereo:

@@ -46,14 +46,14 @@ class TestIsomorphismMG:
         graph = self._TestClass()
         graph.add_atom(0, "C", tag=np.array([1, 2]))
         other = graph.relabel_atoms({0: 1})
-        assert list(vf2pp_all_isomorphisms(graph, other, atom_attributes="tag")) == [
+        assert list(vf2pp_all_isomorphisms(graph, other, atom_attribute="tag")) == [
             {0: 1}
         ]
         other.get_atom_attribute(1, "tag")[0] = 3
-        assert not list(vf2pp_all_isomorphisms(graph, other, atom_attributes="tag"))
+        assert not list(vf2pp_all_isomorphisms(graph, other, atom_attribute="tag"))
         graph.set_atom_attribute(0, "tag", None)
         other.delete_atom_attribute(1, "tag")
-        assert not list(vf2pp_all_isomorphisms(graph, other, atom_attributes="tag"))
+        assert not list(vf2pp_all_isomorphisms(graph, other, atom_attribute="tag"))
 
     def test_get_isomorphic_mappings(self, water_graph, mol_graph):
         assert [] == [i for i in vf2pp_all_isomorphisms(mol_graph, water_graph)]
@@ -116,16 +116,14 @@ class TestIsomorphismCRG(TestIsomorphismMG):
         other.set_atom_attribute(0, "reaction", np.array([1, 2]))
         assert graph.is_isomorphic(other)
         assert hash(graph.freeze()) == hash(other.freeze())
-        assert not list(
-            vf2pp_all_isomorphisms(graph, other, atom_attributes="reaction")
-        )
+        assert not list(vf2pp_all_isomorphisms(graph, other, atom_attribute="reaction"))
 
         # The TS projection is a molecular graph, even if it retains metadata.
         ts = graph.ts()
         plain = ts.copy()
         plain.delete_bond_attribute(0, 1, "reaction")
         assert ts == plain
-        assert not list(vf2pp_all_isomorphisms(ts, plain, bond_attributes="reaction"))
+        assert not list(vf2pp_all_isomorphisms(ts, plain, bond_attribute="reaction"))
 
 
 class TestIsomorphismSMG(TestIsomorphismMG):
@@ -273,22 +271,24 @@ def test_bond_reaction_labels(graph_type, left, right):
     assert a.is_isomorphic(b) == (left == right)
     labels = np.array([0, 1], dtype=np.int64)
     mappings = vf2pp_all_isomorphisms(
-        a, b, atom_labels=(labels, labels), bond_attributes="order"
+        a, b, atom_labels=(labels, labels), bond_attribute="order"
     )
     assert list(mappings) == ([{10: 10, 20: 20}] if left == right else [])
 
 
-@pytest.mark.parametrize("option", ["atom_attributes", "bond_attributes"])
-def test_subgraph_rejects_unsupported_attributes(option):
+@pytest.mark.parametrize("option", ["atom_attribute", "bond_attribute"])
+def test_attribute_requires_one_name_and_full_graphs(option):
     a = MolGraph()
     a.add_atom(0, "C")
+    with pytest.raises(TypeError, match="single attribute name"):
+        list(vf2pp_all_isomorphisms(a, a, **{option: ("charge", "tag")}))
     b = a.copy()
     b.add_atom(1, "O")
     with pytest.raises(ValueError, match="full graphs"):
         list(vf2pp_all_isomorphisms(a, b, subgraph=True, **{option: "tag"}))
 
 
-def test_selected_attributes():
+def test_single_attribute():
     graph = MolGraph()
     graph.add_atom(0, "C", charge=-1)
     graph.add_atom(1, "C", charge=-2)
@@ -301,19 +301,15 @@ def test_selected_attributes():
 
     assert graph == other
     assert len(list(vf2pp_all_isomorphisms(graph, other))) == 2
-    assert list(vf2pp_all_isomorphisms(graph, other, atom_attributes="charge")) == [
+    assert list(vf2pp_all_isomorphisms(graph, other, atom_attribute="charge")) == [
         {0: 0, 1: 1, 2: 3}
     ]
-    assert list(vf2pp_all_isomorphisms(graph, other, bond_attributes="order")) == [
+    assert list(vf2pp_all_isomorphisms(graph, other, bond_attribute="order")) == [
         {0: 1, 1: 0, 2: 3}
     ]
-    labels = np.zeros(3, dtype=np.int64)
-    assert not list(
-        vf2pp_all_isomorphisms(
-            graph,
-            other,
-            atom_labels=(labels, labels),
-            atom_attributes=np.array(["charge", "tag"]),
-            bond_attributes=("order", "tag"),
+    with pytest.raises(ValueError, match="either"):
+        list(
+            vf2pp_all_isomorphisms(
+                graph, other, atom_attribute="charge", bond_attribute="order"
+            )
         )
-    )
