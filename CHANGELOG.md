@@ -19,7 +19,6 @@
 - Preserve bond and stereo changes in reaction graph equality and symmetry (#66).
   Use `bond_change=True` in VF2++ to match formed, broken and fleeting bonds.
 - Handle empty graphs and require the same graph type for equality.
-- Preserve stereo changes when relabeling atoms and reject duplicate target IDs.
 
 ## [0.0.21b]
 

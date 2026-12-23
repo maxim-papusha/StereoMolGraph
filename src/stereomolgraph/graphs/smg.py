@@ -215,10 +215,17 @@ class StereoMolGraph(MolGraph):
             )
             new_bond_stereo_dict[frozenset(new_bond)] = new_bond_stereo
 
-        graph = super().relabel_atoms(mapping, copy=copy)
-        graph._atom_stereo = new_atom_stereo_dict
-        graph._bond_stereo = new_bond_stereo_dict
-        return graph
+        if copy is True:
+            graph = super().relabel_atoms(mapping, copy=True)
+            graph._atom_stereo = new_atom_stereo_dict
+            graph._bond_stereo = new_bond_stereo_dict
+            return graph
+
+        elif copy is False:
+            super().relabel_atoms(mapping, copy=False)
+            self._atom_stereo = new_atom_stereo_dict
+            self._bond_stereo = new_bond_stereo_dict
+            return self
 
     @override
     def subgraph(self, atoms: Iterable[int]) -> Self:

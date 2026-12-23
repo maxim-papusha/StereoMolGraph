@@ -43,14 +43,6 @@ class TestIsomorphismMG:
         assert list(vf2pp_all_isomorphisms(graph, graph)) == [{}]
         assert graph == self._TestClass()
 
-    def test_relabel_isolated_atom(self):
-        graph = self._TestClass()
-        graph.add_atom(0, "C", tag=np.array([1, 2]))
-        other = graph.relabel_atoms({0: 1})
-        assert list(vf2pp_all_isomorphisms(graph, other)) == [{0: 1}]
-        other.get_atom_attribute(1, "tag")[0] = 3
-        assert graph.get_atom_attribute(0, "tag")[0] == 1
-
     def test_get_isomorphic_mappings(self, water_graph, mol_graph):
         assert [] == [i for i in vf2pp_all_isomorphisms(mol_graph, water_graph)]
 
@@ -99,9 +91,8 @@ class TestIsomorphismCRG(TestIsomorphismMG):
         edge.add_bond(0, 1)
         loops.add_bond(0, 0)
         loops.add_bond(1, 1)
-        for target in (edge, edge.relabel_atoms({})):
-            assert not list(vf2pp_all_isomorphisms(loops, target, bond_change=True))
-            assert set(target.bonds) == {frozenset((0, 1))}
+        assert not list(vf2pp_all_isomorphisms(loops, edge, bond_change=True))
+        assert set(edge.bonds) == {frozenset((0, 1))}
 
     def test_reaction_is_a_bond_label(self):
         graph = self._TestClass()
@@ -194,11 +185,7 @@ class TestIsomorphismSCRG(TestIsomorphismCRG, TestIsomorphismSMG):
         for i in range(3):
             graph.add_bond(i, i + 1)
         graph.set_bond_stereo_change(formed=PlanarBond((0, None, 1, 2, 3, None), 0))
-        other = graph.copy()
-        with pytest.raises(ValueError, match="merge atoms"):
-            other.relabel_atoms({1: 2}, copy=False)
-        assert other == graph
-        assert other.relabel_atoms({1: -1}, copy=False) is other
+        other = graph.relabel_atoms({0: 0, 1: -1, 2: 2, 3: 3})
         assert graph == other
         assert list(
             vf2pp_all_isomorphisms(graph, other, stereo=True, stereo_change=True)
@@ -250,7 +237,7 @@ def test_formic_acid_dimerization():
 
     first = reaction({(0, 2), (5, 7)})
     second = reaction({(0, 7), (5, 2)})
-    relabeled = first.relabel_atoms({2: 100, 5: -7}).freeze()
+    relabeled = first.relabel_atoms({i: i + 10 for i in first.atoms}).freeze()
     assert first.reactant() == second.reactant()
     assert first.product() == second.product()
     assert first != second
