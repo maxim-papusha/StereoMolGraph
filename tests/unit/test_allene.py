@@ -68,8 +68,8 @@ def test_allene_does_not_replace_a_radical_with_hydrogen():
 
 @pytest.mark.parametrize("tagged", [False, True])
 def test_allene_resonance(tagged):
-    # Resonance shifts an allene double bond and delocalizes the allyl anion.
-    mol = Chem.AddHs(Chem.MolFromSmiles("FC=C=C[O-].C=C[CH2-]"))
+    # Only the form that loses the allene has a double bond between 3 and 4.
+    mol = Chem.AddHs(Chem.MolFromSmiles("FC=C=CC=C[CH2-]"))
     if tagged:
         center = mol.GetAtomWithIdx(2)
         center.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
@@ -77,7 +77,15 @@ def test_allene_resonance(tagged):
 
     graph = StereoMolGraph.from_rdmol(mol)
     assert graph.get_atom_stereo(2).parity == (-1 if tagged else None)
-    assert set(graph.bond_stereo) == {frozenset((5, 6)), frozenset((6, 7))}
+    assert set(graph.bond_stereo) == {frozenset((4, 5)), frozenset((5, 6))}
+
+
+def test_skip_resonance_forms_that_create_an_allene():
+    mol = Chem.AddHs(Chem.MolFromSmiles("F/C=[C-]/C=CC=C"))
+    original = StereoMolGraph.from_rdmol(mol, resonance=False)
+    graph = StereoMolGraph.from_rdmol(mol)
+    assert not graph.atom_stereo
+    assert graph.bond_stereo == original.bond_stereo
 
 
 def test_allene_json_roundtrip_after_relabeling():

@@ -39,6 +39,10 @@ def _is_allene_center(atom: Chem.Atom) -> bool:
     return True
 
 
+def _allene_centers(mol: Chem.Mol) -> set[int]:
+    return {atom.GetIdx() for atom in mol.GetAtoms() if _is_allene_center(atom)}
+
+
 def _allene_from_neighbors(
     center: Chem.Atom, atom_ids: Mapping[int, AtomId], parity: Literal[1, -1] | None
 ) -> Allene:
@@ -95,8 +99,8 @@ class RDMol2StereoMolGraph:
         instead of RDKit atom indices. Defaults to ``False``.
     :param lone_pair_stereo: Include stereochemistry that depends on lone
         pairs (if present). Defaults to ``True``.
-    :param resonance: Enumerate resonance structures and merge bond stereo
-        information from them. Defaults to ``True``.
+    :param resonance: Merge bond stereo from resonance structures that preserve
+        the input molecule's allene centers. Defaults to ``True``.
     """
 
     stereo_complete: bool = False
@@ -145,6 +149,7 @@ class RDMol2StereoMolGraph:
             Chem.SetConjugation(resonance_input)
             resonance_input.UpdatePropertyCache(strict=False)
 
+        input_allenes = _allene_centers(rdmol)
         for res_mol in Chem.ResonanceMolSupplier(
             resonance_input,
             flags,
@@ -168,8 +173,10 @@ class RDMol2StereoMolGraph:
                     continue
                 res_mol.UpdatePropertyCache(strict=False)
 
-            # Resonance can move a double bond away from the original allene axis.
-            res_smg = self._convert(res_mol, atom_source=rdmol)
+            if _allene_centers(res_mol) != input_allenes:
+                continue
+
+            res_smg = self.smg_from_rdmol(res_mol)
             for bond, bond_stereo in res_smg.bond_stereo.items():
                 if (already_set := smg.get_bond_stereo(bond)) is None:
                     smg.set_bond_stereo(bond_stereo)
@@ -201,9 +208,6 @@ class RDMol2StereoMolGraph:
         return smg
 
     def smg_from_rdmol(self, rdmol: Chem.Mol) -> StereoMolGraph:
-        return self._convert(rdmol, atom_source=rdmol)
-
-    def _convert(self, rdmol: Chem.Mol, *, atom_source: Chem.Mol) -> StereoMolGraph:
         if rdmol is None:
             raise ValueError("rdmol is None")
         # rdmol = Chem.AddHs(rdmol, explicitOnly=False)
@@ -230,7 +234,7 @@ class RDMol2StereoMolGraph:
             )
 
         allene_centers = set()
-        for atom in atom_source.GetAtoms():
+        for atom in rdmol.GetAtoms():
             atom_idx: int = atom.GetIdx()
             neighbors = tuple(id_atom_map[n.GetIdx()] for n in atom.GetNeighbors())
 
