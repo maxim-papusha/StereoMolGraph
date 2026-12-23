@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from typing import TypeVar
 
 from stereomolgraph import AtomId, Bond, StereoMolGraph
 from stereomolgraph.algorithms._automorphism import stabilizer_orbit
-from stereomolgraph.algorithms.circular import color_refine_smg
+from stereomolgraph.algorithms.circular import color_refine_smg, label_hash
 from stereomolgraph.algorithms.isomorphism import (
     _automorphism_generators,
+    _last_bond_automorphism,
     vf2pp_all_isomorphisms,
 )
 from stereomolgraph.stereodescriptors import (
@@ -137,7 +138,11 @@ def symmetry_number(
             )
         )
 
-    generators = list(_automorphism_generators(graph, atom_labels=atom_labels))
+    return _group_order(list(_automorphism_generators(graph, atom_labels=atom_labels)))
+
+
+def _group_order(generators: Sequence[Mapping[AtomId, AtomId]]) -> int:
+    """Multiply successive orbit sizes along the strong generators' base."""
     size = 1
     if generators:
         # Mapping insertion order is the search order of the strong generators.
@@ -148,16 +153,27 @@ def symmetry_number(
     return size
 
 
+def _map_bond_stereo(stereo: RigidBond, mapping: Mapping[AtomId, AtomId]) -> RigidBond:
+    return type(stereo)(
+        atoms=tuple(mapping[a] if a is not None else None for a in stereo.atoms),
+        parity=stereo.parity,
+    )
+
+
 def bond_symmetry_number(
     graph: StereoMolGraph,
     bond: Bond,
-    mappings: Iterable[Mapping[int, int]] | None = None,
+    mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
+    *,
+    prune_automorphisms: bool = False,
 ) -> int:
+    """Count distinct orientations about a bond with both endpoints fixed.
+
+    With pruning, close the orientation orbit under generators of the
+    pointwise stabilizer of the endpoints. Supplied mappings take precedence.
+    """
     if Bond(bond) not in graph.bonds:
         raise ValueError("Bond has to be part of the graph")
-
-    if mappings is None:
-        mappings = vf2pp_all_isomorphisms(graph, graph, stereo=True)
 
     a1, a2 = bond
 
@@ -185,8 +201,29 @@ def bond_symmetry_number(
         raise NotImplementedError(
             "Bonds with more than 3 substituents are not supported"
         )
+
+    if mappings is None and prune_automorphisms:
+        # Filtering whole-molecule generators would miss products that fix
+        # both ends. Distinct labels generate the endpoint stabilizer directly.
+        labels = label_hash(graph)
+        positions = {atom: i for i, atom in enumerate(graph.atoms)}
+        marker = int(labels.max()) + 1
+        labels[positions[a1]], labels[positions[a2]] = marker, marker + 1
+        generators = list(_automorphism_generators(graph, atom_labels=labels))
+        orbit = {s}
+        pending = [s]
+        while pending:
+            orientation = pending.pop()
+            for generator in generators:
+                image = _map_bond_stereo(orientation, generator)
+                if image not in orbit:
+                    orbit.add(image)
+                    pending.append(image)
+        return len(orbit)
+
+    if mappings is None:
+        mappings = vf2pp_all_isomorphisms(graph, graph, stereo=True)
     unique_reorderings: set[RigidBond] = set()
-    bond_class = s.__class__
 
     for mapping in mappings:
         if mapping[a1] != a1 or mapping[a2] != a2:
@@ -199,27 +236,36 @@ def bond_symmetry_number(
         ):
             continue
 
-        reordering = bond_class(atoms=(*map_nrbrs1, a1, a2, *map_nrbrs2), parity=1)
+        reordering = type(s)(atoms=(*map_nrbrs1, a1, a2, *map_nrbrs2), parity=1)
         unique_reorderings.add(reordering)
 
     return len(unique_reorderings)
 
 
 def external_symmetry_number(
-    graph: StereoMolGraph, mappings: Iterable[dict[int, int]] | None = None
+    graph: StereoMolGraph,
+    mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
+    *,
+    prune_automorphisms: bool = False,
 ) -> int:
-    """Calculate the upper bound of the external symmetry number for StereoMolGraph"""
+    """Calculate the upper bound of the external symmetry number.
+
+    With pruning, count the subgroup preserving the assigned rigid-bond
+    orientations. Supplied mappings take precedence.
+    """
 
     if any(stereo.parity is None for stereo in graph.stereo.values()):
         raise ValueError("Stereodescriptor parity has to be assigned")
 
+    prune = prune_automorphisms and mappings is None
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(g1=graph, g2=graph, stereo=True)
-    mappings: tuple[dict[int | None, int | None], ...] = tuple(mappings)
-    for mapping in mappings:
-        mapping[None] = None
-
-    bond_eq_classes = bond_automorphism_classes(graph, mappings=mappings)
+        mappings = (
+            _automorphism_generators(graph)
+            if prune
+            else vf2pp_all_isomorphisms(graph, graph, stereo=True)
+        )
+    permutations = list(mappings)
+    bond_eq_classes = bond_automorphism_classes(graph, permutations)
 
     def ordered_tetrahedral_neighbors(
         stereo: Tetrahedral,
@@ -304,24 +350,33 @@ def external_symmetry_number(
         if hb is None:
             continue
 
-        rigid_bonds[frozenset({a1, a2})] = hb
+        source = hb.bond
+        rigid_bonds[source] = hb
         for eq_bond in eq_cls_iterator:
-            for mapping in mappings:
-                bond = frozenset({mapping[a1], mapping[a2]})
-                if bond == eq_bond:
-                    rigid_bonds[bond] = hb.__class__(
-                        atoms=tuple(mapping[a] for a in hb.atoms),
-                        parity=hb.parity,
-                    )
+            # The exhaustive algorithm retains the last orientation assigned
+            # to each equivalent bond, which matters for coupled rotations.
+            if prune:
+                mapping = _last_bond_automorphism(graph, source, eq_bond)
+                rigid_bonds[eq_bond] = _map_bond_stereo(hb, mapping)
+            else:
+                for mapping in reversed(permutations):
+                    if frozenset((mapping[a1], mapping[a2])) == eq_bond:
+                        rigid_bonds[eq_bond] = _map_bond_stereo(hb, mapping)
+                        break
 
-    ext_sym_num = 0
-    for mapping in mappings:
-        if all(
-            hb.__class__(atoms=tuple(mapping[a] for a in hb.atoms), parity=hb.parity)
-            in rigid_bonds.values()
+    if prune:
+        if not rigid_bonds or not permutations:
+            return _group_order(permutations)
+        constrained = _automorphism_generators(graph, extra_stereo=rigid_bonds.values())
+        return _group_order(list(constrained))
+
+    ext_sym_num = sum(
+        all(
+            _map_bond_stereo(hb, mapping) in rigid_bonds.values()
             for hb in rigid_bonds.values()
-        ):
-            ext_sym_num += 1
+        )
+        for mapping in permutations
+    )
     if ext_sym_num == 0:
         raise RuntimeError("External symmetry number is zero, this should not happen")
     return ext_sym_num

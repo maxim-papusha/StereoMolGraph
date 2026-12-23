@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from stereomolgraph.graphs import (
         AtomId,
+        Bond,
         CondensedReactionGraph,
         MolGraph,
         StereoCondensedReactionGraph,
@@ -423,10 +424,44 @@ def _vf2pp_search(
             inverted_mapping.pop(candidate)
 
 
+def _last_bond_automorphism(
+    graph: StereoMolGraph, source: Bond, target: Bond
+) -> dict[AtomId, AtomId]:
+    """Recover the last VF2++ match taking source to target, in either direction.
+
+    External symmetry uses this match to orient equivalent rigid bonds. Reverse
+    the existing candidate order and reject assignments that cannot transport
+    the bond. Relabeling the endpoints here would change the matching order.
+    """
+    initialized = _sanity_check_and_init(graph, graph, stereo=True)
+    assert initialized is not None
+    params, state = initialized
+
+    def distances(bond: Bond) -> dict[AtomId, int]:
+        return {
+            atom: depth
+            for depth, layer in enumerate(_bfs_layers(params.g1_nbrhd, bond))
+            for atom in layer
+        }
+
+    left, right = distances(source), distances(target)
+
+    def candidates(
+        atom: AtomId, state: _State, params: _Parameters
+    ) -> Iterator[AtomId]:
+        for image in reversed(tuple(_find_candidates(atom, state, params))):
+            if left.get(atom) == right.get(image):
+                yield image
+
+    feasibility = _wrap_all(_graph_feasibility, _stereo_feasibility)
+    return next(_vf2pp_search(params, state, feasibility, candidates))
+
+
 def _automorphism_generators(
     graph: StereoMolGraph,
     *,
     atom_labels: np.ndarray[tuple[int], np.dtype[np.int64]] | None = None,
+    extra_stereo: Iterable[Stereo] = (),
 ) -> Iterator[dict[AtomId, AtomId]]:
     """Yield strong generators of the stereo-preserving automorphism group.
 
@@ -470,6 +505,18 @@ def _automorphism_generators(
                 )
 
     feasibility = _wrap_all(_graph_feasibility, _stereo_feasibility)
+    if extra_stereo:
+        # Keep imposed orientations separate from the molecule's own descriptors.
+        # An automorphism must preserve each collection independently.
+        by_atom_stereo: defaultdict[AtomId, list[Stereo]] = defaultdict(list)
+        for descriptor in extra_stereo:
+            for atom in descriptor.atoms:
+                if atom is not None:
+                    by_atom_stereo[atom].append(descriptor)
+        extra = params._replace(g1_stereo=by_atom_stereo, g2_stereo=by_atom_stereo)
+        feasibility = _wrap_all(
+            feasibility, lambda u, v, state, _: _stereo_feasibility(u, v, state, extra)
+        )
     matches = _vf2pp_search(params, state, feasibility, candidates)
     next(matches, None)  # The first leaf is the identity.
     for mapping in matches:
@@ -666,6 +713,14 @@ def _find_candidates(u: AtomId, state: _State, params: _Parameters) -> set[AtomI
     covered_nbrs = [nbr for nbr in g1_nbrhd[u] if nbr in mapping]
 
     if not covered_nbrs:
+        if mapping:
+            # At a new component, iterate the fixed label class. The iteration
+            # order of external2 depends on which branches were visited first.
+            return {
+                v
+                for v in nodes_of_g2Labels[g1_labels[u]]
+                if v in external2 and v in g2_a_of_deg[g1_deg[u]]
+            }
         candidates = set(nodes_of_g2Labels[g1_labels[u]])
         candidates.intersection_update(external2, g2_a_of_deg[g1_deg[u]])
         candidates.difference_update(inverted_mapping)

@@ -6,7 +6,11 @@
 - Serialize canonically numbered graphs deterministically with `JSONHandler`.
   Group bond and stereo changes by reaction stage and read older JSON files.
 - Add opt-in automorphism pruning for canonical numbering.
-- Add opt-in VF2++ pruning for atom orbits, bond orbits and symmetry numbers.
+- Add opt-in VF2++ pruning for atom and bond orbits and for molecular, bond
+  and external symmetry numbers.
+- Stabilize VF2++ candidate order when starting a disconnected component.
+  This can change the assigned external symmetry number for disconnected
+  inputs with coupled rotations.
 - Add `canon_atom_num()` for canonical numbering of molecules and reactions.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
