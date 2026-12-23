@@ -48,6 +48,17 @@ def test_rdkit_allene_roundtrip(permutation, parity, generate_orders):
     assert StereoMolGraph.from_rdmol(output).get_atom_stereo(center) == expected
 
 
+@pytest.mark.parametrize(
+    "smiles", ["FC=C=C([S@OH1](F)(F)(F)(F)F)I", "FC=C=C[S@OH1](F)(F)(F)(F)F"]
+)
+@pytest.mark.parametrize("generate_orders", [False, True])
+def test_allene_with_octahedral_substituent(smiles, generate_orders):
+    graph, _ = _allene(smiles)
+    mol = graph.to_rdmol(generate_bond_orders=generate_orders)
+    Chem.SanitizeMol(mol)
+    assert StereoMolGraph.from_rdmol(mol) == graph
+
+
 def test_untagged_allene_keeps_terminal_hydrogens():
     mol = Chem.MolFromSmiles("FC=C=CF", sanitize=False)
     graph = StereoMolGraph.from_rdmol(mol, resonance=False)
@@ -110,3 +121,23 @@ def test_allene_ligand_replacement():
     mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)
     assert mol.GetAtomWithIdx(1).GetDegree() == 4
     assert mol.GetAtomWithIdx(center).GetChiralTag() == Chem.ChiralType.CHI_UNSPECIFIED
+
+
+def test_fleeting_bond_at_unchanged_allene():
+    graph, center = _allene("FC(Cl)=C=C(Br)I.[Cl-]")
+    reaction = StereoCondensedReactionGraph(graph)
+    reaction.add_fleeting_bond(1, 7)
+    mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)
+    assert mol.GetBondBetweenAtoms(1, 7) is not None
+    assert mol.GetAtomWithIdx(center).GetChiralTag() == Chem.ChiralType.CHI_UNSPECIFIED
+    assert reaction.get_atom_stereo(center) == graph.get_atom_stereo(center)
+
+
+def test_fleeting_bond_at_octahedral_substituent():
+    graph, center = _allene("[Cl-].FC=C=C([S@OH1](F)(F)(F)(F)F)I")
+    reaction = StereoCondensedReactionGraph(graph)
+    reaction.add_fleeting_bond(0, 5)
+    mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)
+    assert mol.GetAtomWithIdx(5).GetDegree() == 7
+    assert mol.GetAtomWithIdx(5).GetChiralTag() == Chem.ChiralType.CHI_UNSPECIFIED
+    assert mol.GetAtomWithIdx(center).GetChiralTag() == Chem.ChiralType.CHI_ALLENE

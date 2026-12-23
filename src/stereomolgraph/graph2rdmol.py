@@ -12,7 +12,7 @@ from stereomolgraph.graphs.mg import AtomId, MolGraph
 from stereomolgraph.graphs.scrg import StereoCondensedReactionGraph
 from stereomolgraph.graphs.smg import StereoMolGraph
 from stereomolgraph.periodic_table import SYMBOLS
-from stereomolgraph.rdmol2graph import _allene_from_neighbors
+from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph, _allene_from_neighbors
 from stereomolgraph.stereodescriptors import (
     Allene,
     AtropBond,
@@ -312,22 +312,26 @@ def stereo_mol_graph_to_rdmol(
                         rd_atom.SetUnsignedProp("_chiralPermutation", val)
                         break
 
-        elif a_stereo is not None and isinstance(a_stereo, Octahedral):
-            for rd_n in rd_atom.GetNeighbors():
-                mol.RemoveBond(rd_n.GetIdx(), atom_idx)
-
-            for a in (1, 5, 6, 3, 4, 2):
-                a = a_stereo.atoms[a]
-                mol.AddBond(
-                    atom_idx,
-                    map_num_idx_dict[a],
-                )
+        elif isinstance(a_stereo, Octahedral):
+            # A reaction drawing can include both leaving and entering ligands.
+            if rd_atom.GetDegree() != 6:
+                continue
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_OCTAHEDRAL)
             rd_atom.SetHybridization(Chem.HybridizationType.SP3D2)
-            if a_stereo.parity == 1:
-                rd_atom.SetUnsignedProp("_chiralPermutation", 1)
-            elif a_stereo.parity == -1:
-                rd_atom.SetUnsignedProp("_chiralPermutation", 2)
+            if a_stereo.parity is None:
+                continue
+            # Reordering bonds here can invert a neighboring allene.
+            neighbors = tuple(
+                idx_map_num_dict[n.GetIdx()] for n in rd_atom.GetNeighbors()
+            )
+            orders = RDMol2StereoMolGraph._oct_atom_order_permutation_dict
+            for permutation, order in orders.items():
+                atoms = (atom, *(neighbors[i] for i in order))
+                if a_stereo == Octahedral(atoms, 1):
+                    rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
+                    break
+            else:
+                raise ValueError("Octahedral stereo atoms do not match connectivity")
 
     for b_stereo in (bs for bs in graph.bond_stereo.values() if bs):
         a1, a2 = b_stereo.atoms[2], b_stereo.atoms[3]
@@ -566,17 +570,19 @@ def stereo_condensed_reaction_graph_to_rdmol(
             ),
             None,
         )
+        if atom_stereo:
+            ts_smg.set_atom_stereo(atom_stereo)
+
+    # Fleeting bonds can also affect allenes with unchanged stereo.
+    for atom_stereo in tuple(ts_smg.atom_stereo.values()):
         if isinstance(atom_stereo, Allene):
-            # A reaction drawing can contain both leaving and entering ligands.
             center, left, right, l1, l2, r1, r2 = atom_stereo.atoms
             if (
                 ts_smg.bonded_to(center) != {left, right}
                 or ts_smg.bonded_to(left) != {center, l1, l2} - {None}
                 or ts_smg.bonded_to(right) != {center, r1, r2} - {None}
             ):
-                continue
-        if atom_stereo:
-            ts_smg.set_atom_stereo(atom_stereo)
+                ts_smg.delete_atom_stereo(center)
 
     for _bond, stereo_change_dict in graph.bond_stereo_changes.items():
         bond_stereo = next(

@@ -6,6 +6,9 @@
 - Support allene stereochemistry in RDKit and JSON.
   RDKit import keeps the input molecule's stereo and skips entire resonance
   forms that create, remove or move an allene axis.
+  RDKit export preserves allene stereo and terminal hydrogen counts next to
+  octahedral centers. Reaction drawings keep temporary bonds and omit
+  allene or octahedral tags that conflict with the drawn connectivity.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
