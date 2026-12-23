@@ -66,6 +66,20 @@ def test_allene_does_not_replace_a_radical_with_hydrogen():
         _allene("F[C]=C=C(Br)I")
 
 
+@pytest.mark.parametrize("tagged", [False, True])
+def test_allene_resonance(tagged):
+    # Resonance shifts an allene double bond and delocalizes the allyl anion.
+    mol = Chem.AddHs(Chem.MolFromSmiles("FC=C=C[O-].C=C[CH2-]"))
+    if tagged:
+        center = mol.GetAtomWithIdx(2)
+        center.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
+        center.SetUnsignedProp("_chiralPermutation", 2)
+
+    graph = StereoMolGraph.from_rdmol(mol)
+    assert graph.get_atom_stereo(2).parity == (-1 if tagged else None)
+    assert set(graph.bond_stereo) == {frozenset((5, 6)), frozenset((6, 7))}
+
+
 def test_allene_json_roundtrip_after_relabeling():
     graph, _ = _allene("FC=C=C(Br)I")
     relabeled = graph.relabel_atoms(dict(enumerate((42, 0, 11, 7, -4, 99))))

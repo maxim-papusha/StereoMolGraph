@@ -168,7 +168,8 @@ class RDMol2StereoMolGraph:
                     continue
                 res_mol.UpdatePropertyCache(strict=False)
 
-            res_smg = self.smg_from_rdmol(res_mol)
+            # Resonance can move a double bond away from the original allene axis.
+            res_smg = self._convert(res_mol, atom_source=rdmol)
             for bond, bond_stereo in res_smg.bond_stereo.items():
                 if (already_set := smg.get_bond_stereo(bond)) is None:
                     smg.set_bond_stereo(bond_stereo)
@@ -200,6 +201,9 @@ class RDMol2StereoMolGraph:
         return smg
 
     def smg_from_rdmol(self, rdmol: Chem.Mol) -> StereoMolGraph:
+        return self._convert(rdmol, atom_source=rdmol)
+
+    def _convert(self, rdmol: Chem.Mol, *, atom_source: Chem.Mol) -> StereoMolGraph:
         if rdmol is None:
             raise ValueError("rdmol is None")
         # rdmol = Chem.AddHs(rdmol, explicitOnly=False)
@@ -226,13 +230,9 @@ class RDMol2StereoMolGraph:
             )
 
         allene_centers = set()
-        for atom in rdmol.GetAtoms():
+        for atom in atom_source.GetAtoms():
             atom_idx: int = atom.GetIdx()
-
-            neighbors: tuple[int, ...] = tuple(
-                id_atom_map[n.GetIdx()]
-                for n in rdmol.GetAtomWithIdx(atom_idx).GetNeighbors()
-            )
+            neighbors = tuple(id_atom_map[n.GetIdx()] for n in atom.GetNeighbors())
 
             chiral_tag = atom.GetChiralTag()
             hybridization = atom.GetHybridization()
