@@ -288,15 +288,14 @@ def test_bond_reaction_labels(graph_type, left, right):
 
 def test_atom_labels_and_bond_changes_require_the_same_mapping():
     graph = CondensedReactionGraph()
-    graph.add_atom(0, "C", charge=-1)
-    graph.add_atom(1, "C", charge=-2)
-    graph.add_atom(2, "O", charge=0)
+    for i, symbol in enumerate("CCO"):
+        graph.add_atom(i, symbol)
     graph.add_bond(0, 2)
     graph.add_formed_bond(1, 2)
     other = graph.copy()
     other.add_formed_bond(0, 2)
     other.add_bond(1, 2)
-    labels = np.array([graph.get_atom_attribute(i, "charge") for i in graph.atoms])
+    labels = np.array([10, 11, 20], dtype=np.int64)
     assert list(vf2pp_all_isomorphisms(graph, other, atom_labels=(labels, labels))) == [
         {0: 0, 1: 1, 2: 2}
     ]

@@ -316,8 +316,9 @@ def vf2pp_all_isomorphisms(
 
     :param g1: First graph
     :param g2: Second graph
-    :param atom_labels: Labels in each graph's atom order, replacing the default
-                        atom types. Include any additional atom attributes here.
+    :param atom_labels: Precomputed labels in each graph's atom order, replacing
+                        the default atom types. Encode any extra atom properties
+                        in the label hashes.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
