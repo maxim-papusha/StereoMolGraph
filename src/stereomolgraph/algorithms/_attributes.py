@@ -58,8 +58,8 @@ def attribute_matcher(
             if n not in state.mapping:
                 continue
             left = bonds1[frozenset((u, n))]
-            right = bonds2[frozenset((v, state.mapping[n]))]
-            if not _attributes_equal(left, right, bond_keys):
+            right = bonds2.get(frozenset((v, state.mapping[n])))
+            if right is None or not _attributes_equal(left, right, bond_keys):
                 return False
         return True
 

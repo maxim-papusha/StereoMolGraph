@@ -95,6 +95,18 @@ class TestIsomorphismMG:
 class TestIsomorphismCRG(TestIsomorphismMG):
     _TestClass: type[CondensedReactionGraph] = CondensedReactionGraph
 
+    def test_missing_target_bond_does_not_mutate_graph(self):
+        loops = self._TestClass()
+        for i in (0, 1):
+            loops.add_atom(i, "C")
+        edge = loops.copy()
+        edge.add_bond(0, 1)
+        loops.add_bond(0, 0)
+        loops.add_bond(1, 1)
+        for target in (edge, edge.relabel_atoms({})):
+            assert not list(vf2pp_all_isomorphisms(loops, target))
+            assert set(target.bonds) == {frozenset((0, 1))}
+
     def test_reaction_is_a_bond_label(self):
         graph = self._TestClass()
         graph.add_atom(0, "C")
