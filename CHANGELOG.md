@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- Preserve neighbors and stereo changes when relabeling atoms and reject duplicate target IDs.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 

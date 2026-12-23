@@ -178,8 +178,7 @@ class TestStereoCondensedReactionGraph(TestStereoMolGraph, TestCondensedReaction
 
     @pytest.fixture
     def scrg_stereo_inversion(self, data_path):
-        """A SCRG with just the inversion of a stereocenter, reactant and product are tetrahedral but
-        the transition state is square planar."""
+        """Tetrahedral inversion through a square-planar transition state."""
         reactant_geo = Geometry.from_xyz_file(
             data_path / "fluoro_chloro_bromomethane_r.xyz"
         )
@@ -219,6 +218,23 @@ class TestStereoCondensedReactionGraph(TestStereoMolGraph, TestCondensedReaction
             Change.FORMED: Tetrahedral((11, 10, 20, 30, 40), 1),
         }
         assert scrg._bond_stereo_change == {}
+
+    def test_relabel_ligand_only(self, scrg_stereo_inversion):
+        graph = scrg_stereo_inversion.relabel_atoms({1: 10})
+        changes = graph.get_atom_stereo_change(0)
+        assert changes[Change.FORMED] == Tetrahedral((0, 10, 2, 3, 4), 1)
+
+    def test_relabel_bond_stereo_change(self):
+        graph = self._TestClass()
+        for i, symbol in enumerate(("F", "C", "C", "Cl")):
+            graph.add_atom(i, symbol)
+        for i in range(3):
+            graph.add_bond(i, i + 1)
+        graph.set_bond_stereo_change(formed=PlanarBond((0, None, 1, 2, 3, None), 0))
+        assert graph.relabel_atoms({1: -1}, copy=False) is graph
+        assert graph.get_bond_stereo_change((-1, 2)) == {
+            Change.FORMED: PlanarBond((0, None, -1, 2, 3, None), 0)
+        }
 
     @pytest.fixture
     def chiral_reaction_chiral_ts_scrg1(

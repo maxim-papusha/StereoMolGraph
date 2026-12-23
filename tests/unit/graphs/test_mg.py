@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from rdkit import Chem
 
 from stereomolgraph import (
     Bond,
@@ -167,6 +168,27 @@ class TestMolGraph:
         new_graph = enantiomer_graph1.relabel_atoms(mapping, copy=True)
         assert all(atom in new_graph.atoms for atom in mapping.values())
         assert all(atom not in new_graph.atoms for atom in mapping.keys())
+
+    def test_relabel_isolated_atom(self, mol_graph):
+        atom = Chem.Atom("O")
+        mol_graph.set_atom_attribute(2, "tag", atom)
+        other = mol_graph.relabel_atoms({2: 3})
+        assert not other.bonded_to(3)
+        assert other.get_atom_attribute(3, "tag") is atom
+        other.delete_atom_attribute(3, "tag")
+        assert mol_graph.get_atom_attribute(2, "tag") is atom
+
+    def test_relabel_reuses_removed_id(self, mol_graph):
+        mol_graph.add_bond(1, 2)
+        mol_graph.remove_atom(2)
+        other = mol_graph.relabel_atoms({0: 2})
+        assert other.bonded_to(2) == {1}
+        assert other.bonded_to(1) == {2}
+
+    def test_relabel_rejects_duplicate_ids(self, mol_graph):
+        with pytest.raises(ValueError, match="merge atoms"):
+            mol_graph.relabel_atoms({0: 1}, copy=False)
+        assert mol_graph.bonded_to(0) == {1}
 
     def test_connected_components(self, mol_graph):
         assert [i for i in mol_graph.connected_components()] == [{0, 1}, {2}]
