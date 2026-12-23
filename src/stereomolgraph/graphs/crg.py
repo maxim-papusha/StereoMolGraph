@@ -40,6 +40,8 @@ class CondensedReactionGraph(MolGraph):
 
     __slots__: tuple[str, ...] = tuple()
 
+    _match_bond_change = True
+
     @override
     def _compute_colors(self) -> np.ndarray:
         return color_refine_crg(self)

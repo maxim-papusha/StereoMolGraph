@@ -55,6 +55,7 @@ class MolGraph:
 
     _match_stereo = False
     _match_stereo_change = False
+    _match_bond_change = False
 
     def __init__(self, mol_graph: Optional[MolGraph] = None, frozen: bool = False):
 
@@ -116,6 +117,7 @@ class MolGraph:
                 atom_labels=(self._get_colors(), other._get_colors()),
                 stereo=self._match_stereo,
                 stereo_change=self._match_stereo_change,
+                bond_change=self._match_bond_change,
             )
         )
 

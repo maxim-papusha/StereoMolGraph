@@ -4,7 +4,6 @@
 ## [unreleased]
 
 - Add `includes()` for matching undefined stereo.
-- Allow full VF2++ matches to compare one additional atom or bond attribute.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.
@@ -17,7 +16,8 @@
 
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
-- Match formed, broken and fleeting bonds under the same atom mapping in reaction graphs (#66).
+- Preserve bond and stereo changes in reaction graph equality and symmetry (#66).
+  Use `bond_change=True` in VF2++ to match formed, broken and fleeting bonds.
 - Handle empty graphs and require the same graph type for equality.
 - Preserve stereo changes when relabeling atoms and reject duplicate target IDs.
 
