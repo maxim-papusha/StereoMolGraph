@@ -3,43 +3,32 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 if TYPE_CHECKING:
+    from stereomolgraph.algorithms.isomorphism import _Parameters, _State
     from stereomolgraph.graphs import AtomId, MolGraph
 
-    Key = TypeVar("Key")
-    AttributeMatch = Callable[[AtomId, AtomId, Mapping[AtomId, AtomId]], bool]
 
-
-def _selected_attributes(
-    items: Mapping[Key, Mapping[str, Any]], names: Collection[str], *required: str
-) -> dict[Key, dict[str, Any]]:
-    """Keep only atoms or bonds with at least one requested attribute."""
-    keys = {names} if isinstance(names, str) else set(names)
-    keys.update(required)
-    if not keys:
-        return {}
-    return {
-        key: {name: attrs[name] for name in selected}
-        for key, attrs in items.items()
-        if (selected := keys.intersection(attrs))
-    }
+def _names(names: Collection[str]) -> set[str]:
+    return {names} if isinstance(names, str) else set(names)
 
 
 def _attributes_equal(
-    left: dict[str, Any] | None, right: dict[str, Any] | None
+    left: Mapping[str, Any], right: Mapping[str, Any], names: set[str]
 ) -> bool:
-    if left is None or right is None:
-        return left is right
-    return left.keys() == right.keys() and all(
-        np.array_equal(value, right[name])
-        if isinstance(value, np.ndarray) or isinstance(right[name], np.ndarray)
-        else value == right[name]
-        for name, value in left.items()
-    )
+    for name in names:
+        if (name in left) != (name in right):
+            return False
+        a, b = left.get(name), right.get(name)
+        if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+            if not np.array_equal(a, b):
+                return False
+        elif a != b:
+            return False
+    return True
 
 
 def attribute_matcher(
@@ -47,34 +36,31 @@ def attribute_matcher(
     g2: MolGraph,
     atom_attributes: Collection[str],
     bond_attributes: Collection[str],
-) -> AttributeMatch | None:
+) -> Callable[[AtomId, AtomId, _State, _Parameters], bool] | None:
     """Check selected attributes and reaction labels as each atom is mapped."""
     from stereomolgraph.graphs.crg import CondensedReactionGraph
 
-    reaction = isinstance(g1, CondensedReactionGraph) or isinstance(
-        g2, CondensedReactionGraph
-    )
-    if not (reaction or atom_attributes or bond_attributes):
-        return None
-    required = ("reaction",) if reaction else ()
-    atoms1 = _selected_attributes(g1.atoms_with_attributes, atom_attributes)
-    atoms2 = _selected_attributes(g2.atoms_with_attributes, atom_attributes)
-    bonds1 = _selected_attributes(g1.bonds_with_attributes, bond_attributes, *required)
-    bonds2 = _selected_attributes(g2.bonds_with_attributes, bond_attributes, *required)
-    if not (atoms1 or atoms2 or bonds1 or bonds2):
+    atom_keys, bond_keys = _names(atom_attributes), _names(bond_attributes)
+    if isinstance(g1, CondensedReactionGraph) or isinstance(g2, CondensedReactionGraph):
+        bond_keys.add("reaction")
+    if not (atom_keys or bond_keys):
         return None
 
-    def match(u: AtomId, v: AtomId, mapping: Mapping[AtomId, AtomId]) -> bool:
-        if not _attributes_equal(atoms1.get(u), atoms2.get(v)):
+    atoms1, atoms2 = g1.atoms_with_attributes, g2.atoms_with_attributes
+    bonds1, bonds2 = g1.bonds_with_attributes, g2.bonds_with_attributes
+
+    def match(u: AtomId, v: AtomId, state: _State, params: _Parameters) -> bool:
+        if atom_keys and not _attributes_equal(atoms1[u], atoms2[v], atom_keys):
             return False
-        if not bonds1 and not bonds2:
+        if not bond_keys:
             return True
-        for n in g1.bonded_to(u):
-            if n in mapping:
-                bond1 = frozenset((u, n))
-                bond2 = frozenset((v, mapping[n]))
-                if not _attributes_equal(bonds1.get(bond1), bonds2.get(bond2)):
-                    return False
+        for n in params.g1_nbrhd[u]:
+            if n not in state.mapping:
+                continue
+            left = bonds1[frozenset((u, n))]
+            right = bonds2[frozenset((v, state.mapping[n]))]
+            if not _attributes_equal(left, right, bond_keys):
+                return False
         return True
 
     return match

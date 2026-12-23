@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 from typing_extensions import override
 
 from stereomolgraph.algorithms.circular import color_refine_crg
-from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import Bond, MolGraph
 
@@ -41,32 +40,9 @@ class CondensedReactionGraph(MolGraph):
 
     __slots__: tuple[str, ...] = tuple()
 
-    __hash__ = MolGraph.__hash__
-
     @override
     def _compute_colors(self) -> np.ndarray:
         return color_refine_crg(self)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if type(other) is not type(self):
-            return NotImplemented
-        if not self or not other:
-            return len(self) == len(other)
-
-        o_color_array = other._get_colors()
-        s_color_array = self._get_colors()
-
-        return any(
-            vf2pp_all_isomorphisms(
-                self,
-                other,
-                atom_labels=(s_color_array, o_color_array),
-                stereo=False,
-                stereo_change=False,
-                subgraph=False,
-            )
-        )
 
     @override
     def add_bond(self, atom1: int, atom2: int, **attr: Any):

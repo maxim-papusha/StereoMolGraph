@@ -51,6 +51,7 @@ class TestIsomorphismMG:
         ]
         other.get_atom_attribute(1, "tag")[0] = 3
         assert not list(vf2pp_all_isomorphisms(graph, other, atom_attributes="tag"))
+        graph.set_atom_attribute(0, "tag", None)
         other.delete_atom_attribute(1, "tag")
         assert not list(vf2pp_all_isomorphisms(graph, other, atom_attributes="tag"))
 
@@ -177,6 +178,9 @@ class TestIsomorphismSCRG(TestIsomorphismCRG, TestIsomorphismSMG):
             graph.add_bond(i, i + 1)
         graph.set_bond_stereo_change(formed=PlanarBond((0, None, 1, 2, 3, None), 0))
         other = graph.copy()
+        with pytest.raises(ValueError, match="merge atoms"):
+            other.relabel_atoms({1: 2}, copy=False)
+        assert other == graph
         assert other.relabel_atoms({1: -1}, copy=False) is other
         assert graph == other
         assert list(
@@ -262,6 +266,16 @@ def test_bond_reaction_labels(graph_type, left, right):
     assert list(mappings) == ([{10: 10, 20: 20}] if left == right else [])
 
 
+@pytest.mark.parametrize("option", ["atom_attributes", "bond_attributes"])
+def test_subgraph_rejects_unsupported_attributes(option):
+    a = MolGraph()
+    a.add_atom(0, "C")
+    b = a.copy()
+    b.add_atom(1, "O")
+    with pytest.raises(ValueError, match="full graphs"):
+        list(vf2pp_all_isomorphisms(a, b, subgraph=True, **{option: "tag"}))
+
+
 def test_selected_attributes():
     graph = MolGraph()
     graph.add_atom(0, "C", charge=-1)
@@ -287,7 +301,7 @@ def test_selected_attributes():
             graph,
             other,
             atom_labels=(labels, labels),
-            atom_attributes=("charge", "tag"),
+            atom_attributes=np.array(["charge", "tag"]),
             bond_attributes=("order", "tag"),
         )
     )

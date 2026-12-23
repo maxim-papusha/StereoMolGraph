@@ -159,8 +159,8 @@ def _sanity_check_and_init(
     if stereo_change and not stereo:
         raise ValueError("Stereo change is only available for stereo graphs.")
 
-    g1_nbrhd = {a: g1.neighbors[a] for a in g1.atoms}
-    g2_nbrhd = {a: g2.neighbors[a] for a in g2.atoms}
+    g1_nbrhd = g1.neighbors
+    g2_nbrhd = g2.neighbors
 
     if not subgraph:
         if len(g1_nbrhd) != len(g2_nbrhd):
@@ -315,17 +315,21 @@ def vf2pp_all_isomorphisms(
 
     :param g1: First graph
     :param g2: Second graph
-    :param atom_labels: Optional precomputed graph-ordered atom-label arrays for both
-                        graphs, if none defaults to color refinement.
+    :param atom_labels: Optional labels in each graph's atom order. Supplied
+                        labels replace the default atom types.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
                      (Currently only limited support and not well tested.)
-    :param atom_attributes: Additional atom attributes to match, e.g. ``"charge"``.
-    :param bond_attributes: Additional bond attributes to match, e.g. ``"bond_order"``.
+    :param atom_attributes: Atom attribute name or names, e.g. ``"charge"``.
+    :param bond_attributes: Bond attribute name or names, e.g. ``"bond_order"``.
+    :raises ValueError: If attribute matching is requested for a subgraph.
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
+    if subgraph and (len(atom_attributes) or len(bond_attributes)):
+        raise ValueError("Attribute matching requires full graphs.")
+
     normalized_atom_labels = None
     if atom_labels is not None:
         g1_atom_labels_array, g2_atom_labels_array = atom_labels
@@ -362,20 +366,17 @@ def vf2pp_all_isomorphisms(
         if stereo_change:
             feasibility_funcs.append(_subgraph_stereo_change_feasibility)
 
-    elif not subgraph:
+    else:
         if not g1:
             yield {}
             return
-        match = attribute_matcher(g1, g2, atom_attributes, bond_attributes)
-        if match is not None:
-            feasibility_funcs.append(lambda u, v, state, _: match(u, v, state.mapping))
+        if match := attribute_matcher(g1, g2, atom_attributes, bond_attributes):
+            feasibility_funcs.append(match)
         feasibility_funcs.append(_graph_feasibility)
         if stereo:
             feasibility_funcs.append(_stereo_feasibility)
         if stereo_change:
             feasibility_funcs.append(_stereo_change_feasibility)
-    else:
-        raise ValueError("Invalid combination of parameters.")
 
     feasibility = _wrap_all(*feasibility_funcs)
     revert_state = _revert_state

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Generic, Optional
 from typing_extensions import Self, TypeVar, override
 
 from stereomolgraph.algorithms.circular import color_refine_scrg
-from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance, GeometryProtocol
 from stereomolgraph.graphs.crg import Change, CondensedReactionGraph
 from stereomolgraph.graphs.mg import AtomId, Bond, MolGraph
@@ -47,7 +46,7 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
     _atom_stereo_change: defaultdict[AtomId, ChangeDict[AtomStereo]]
     _bond_stereo_change: defaultdict[Bond, ChangeDict[BondStereo]]
 
-    __hash__ = MolGraph.__hash__
+    _match_stereo_change = True
 
     @override
     def __init__(self, mol_graph: Optional[MolGraph] = None):
@@ -62,27 +61,6 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
     @override
     def _compute_colors(self) -> np.ndarray:
         return color_refine_scrg(self)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if type(other) is not type(self):
-            return NotImplemented
-        if not self or not other:
-            return len(self) == len(other)
-
-        o_color_array = other._get_colors()
-        s_color_array = self._get_colors()
-
-        return any(
-            vf2pp_all_isomorphisms(
-                self,
-                other,
-                atom_labels=(s_color_array, o_color_array),
-                stereo=True,
-                stereo_change=True,
-                subgraph=False,
-            )
-        )
 
     @property
     def atom_stereo_changes(self) -> Mapping[AtomId, ChangeDict[AtomStereo]]:
@@ -357,40 +335,31 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
                      defaults to True
         :return: The relabeled copy or this graph for an in-place relabeling
         """
-        relabeled_scrg = super().relabel_atoms(mapping, copy=copy)
 
-        atom_stereo_change: defaultdict[AtomId, ChangeDict[AtomStereo]] = defaultdict(
-            ChangeDict[AtomStereo]
+        def relabel(changes: ChangeDict[S]) -> ChangeDict[S]:
+            result = ChangeDict[S]()
+            for stage, stereo in changes.items():
+                if stereo is not None:
+                    atoms = tuple(mapping.get(a, a) for a in stereo.atoms)
+                    result[stage] = type(stereo)(atoms, stereo.parity)
+            return result
+
+        graph = super().relabel_atoms(mapping, copy=copy)
+        graph._atom_stereo_change = defaultdict(
+            ChangeDict[AtomStereo],
+            {
+                mapping.get(atom, atom): relabel(changes)
+                for atom, changes in self._atom_stereo_change.items()
+            },
         )
-
-        for atom, stereo_change_dict in self._atom_stereo_change.items():
-            for stereo_change, atom_stereo in stereo_change_dict.items():
-                if atom_stereo is None:
-                    continue
-                new_stereo = atom_stereo.__class__(
-                    tuple(mapping.get(atom, atom) for atom in atom_stereo.atoms),
-                    atom_stereo.parity,
-                )
-                atom_stereo_change[mapping.get(atom, atom)][stereo_change] = new_stereo
-
-        bond_stereo_change: defaultdict[Bond, ChangeDict[BondStereo]] = defaultdict(
-            ChangeDict[BondStereo]
+        graph._bond_stereo_change = defaultdict(
+            ChangeDict[BondStereo],
+            {
+                Bond(mapping.get(a, a) for a in bond): relabel(changes)
+                for bond, changes in self._bond_stereo_change.items()
+            },
         )
-
-        for bond, stereo_change_dict in self._bond_stereo_change.items():
-            for stereo_change, bond_stereo in stereo_change_dict.items():
-                if bond_stereo is None:
-                    continue
-                new_bond = Bond(mapping.get(a, a) for a in bond)
-                new_stereo = bond_stereo.__class__(
-                    tuple(mapping.get(atom, atom) for atom in bond_stereo.atoms),
-                    bond_stereo.parity,
-                )
-                bond_stereo_change[new_bond][stereo_change] = new_stereo
-
-        relabeled_scrg._atom_stereo_change = atom_stereo_change
-        relabeled_scrg._bond_stereo_change = bond_stereo_change
-        return relabeled_scrg
+        return graph
 
     @override
     def enantiomer(self) -> Self:
