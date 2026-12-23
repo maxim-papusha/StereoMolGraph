@@ -4,8 +4,6 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
-import numpy as np
-
 from stereomolgraph.algorithms.circular import label_hash
 from stereomolgraph.algorithms._attributes import attribute_matcher
 
@@ -15,7 +13,6 @@ if TYPE_CHECKING:
 
     import numpy as np
 
-    from stereomolgraph.algorithms._attributes import AttributeMatch
     from stereomolgraph.graphs import (
         AtomId,
         CondensedReactionGraph,
@@ -41,7 +38,6 @@ class _Parameters(NamedTuple):
     :ivar nodes_of_g2Labels: Nodes of the second graph grouped by labels
     :ivar g1_degree: Degree of the first graph
     :ivar g2_nodes_of_degree: Nodes of the second graph grouped by degree
-    :ivar attributes_match: Optional check of mapped atom and bond attributes
     :ivar g1_stereo: Stereochemistry of the first graph
     :ivar g2_stereo: Stereochemistry of the second graph
     :ivar g1_stereo_changes: Stereochemistry changes of the first graph
@@ -60,7 +56,6 @@ class _Parameters(NamedTuple):
     # degree: set of atomids
     g1_degree: Mapping[AtomId, int]
     g2_nodes_of_degree: Mapping[int, set[AtomId]]
-    attributes_match: AttributeMatch | None
     # atomid: list of stereos containing the atom
     g1_stereo: Mapping[AtomId, list[Stereo]]
     g2_stereo: Mapping[AtomId, list[Stereo]]
@@ -160,15 +155,12 @@ def _sanity_check_and_init(
     stereo: bool = False,
     stereo_change: bool = False,
     subgraph: bool = False,
-    *,
-    atom_attributes: Collection[str] = (),
-    bond_attributes: Collection[str] = (),
 ) -> None | tuple[_Parameters, _State]:
     if stereo_change and not stereo:
         raise ValueError("Stereo change is only available for stereo graphs.")
 
-    g1_nbrhd = g1.neighbors
-    g2_nbrhd = g2.neighbors
+    g1_nbrhd = {a: g1.neighbors[a] for a in g1.atoms}
+    g2_nbrhd = {a: g2.neighbors[a] for a in g2.atoms}
 
     if not subgraph:
         if len(g1_nbrhd) != len(g2_nbrhd):
@@ -272,7 +264,6 @@ def _sanity_check_and_init(
         _group_keys_by_value(g2_labels),
         g1_degree,
         _group_keys_by_value(g2_degree),
-        attribute_matcher(g1, g2, atom_attributes, bond_attributes),
         g1_stereo,
         g2_stereo,
         g1_stereo_changes,
@@ -288,8 +279,6 @@ def _wrap_all(
     *funcs: Callable[[AtomId, AtomId, _State, _Parameters], bool],
 ) -> Callable[[AtomId, AtomId, _State, _Parameters], bool]:
     def wrapper(a: AtomId, b: AtomId, state: _State, params: _Parameters) -> bool:
-        if params.attributes_match and not params.attributes_match(a, b, state.mapping):
-            return False
         return all(f(a, b, state, params) for f in funcs)
 
     return wrapper
@@ -318,10 +307,11 @@ def vf2pp_all_isomorphisms(
 ) -> Iterator[dict[AtomId, AtomId]]:
     r"""Find all isomorphisms between two graphs :cite:`papusha2026stereomolgraph`.
 
-    Mapped bonds must agree on their reaction labels, even with custom atom
-    labels or stereo checks disabled. Other attributes are opt-in. Pass a name
-    or several names to compare both their presence and their values. NumPy
-    arrays must have the same shape and elements.
+    For full reaction graphs, mapped bonds must agree on their reaction
+    labels even with custom atom labels or stereo checks disabled. Use
+    ``stereo=True, stereo_change=True`` to match stereochemistry at each
+    reaction stage. Full-graph matching can also compare selected attributes
+    by presence and value. NumPy arrays must have the same shape and elements.
 
     :param g1: First graph
     :param g2: Second graph
@@ -356,22 +346,13 @@ def vf2pp_all_isomorphisms(
         normalized_atom_labels = (g1_atom_labels_by_atom, g2_atom_labels_by_atom)
 
     if params_state := _sanity_check_and_init(
-        g1,
-        g2,
-        normalized_atom_labels,
-        stereo,
-        stereo_change,
-        subgraph,
-        atom_attributes=atom_attributes,
-        bond_attributes=bond_attributes,
+        g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph
     ):
         params, state = params_state
     else:
         return  # if no isomorphisms return like an empty generator
 
-    if not g1:
-        yield {}
-        return
+    # setup helper function based on input parameters
 
     feasibility_funcs: list[Callable[[AtomId, AtomId, _State, _Parameters], bool]] = []
     if subgraph:
@@ -382,6 +363,12 @@ def vf2pp_all_isomorphisms(
             feasibility_funcs.append(_subgraph_stereo_change_feasibility)
 
     elif not subgraph:
+        if not g1:
+            yield {}
+            return
+        match = attribute_matcher(g1, g2, atom_attributes, bond_attributes)
+        if match is not None:
+            feasibility_funcs.append(lambda u, v, state, _: match(u, v, state.mapping))
         feasibility_funcs.append(_graph_feasibility)
         if stereo:
             feasibility_funcs.append(_stereo_feasibility)

@@ -5,11 +5,7 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_crg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
+from stereomolgraph.algorithms.circular import color_refine_crg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import Bond, MolGraph
@@ -49,22 +45,14 @@ class CondensedReactionGraph(MolGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
-        return color_refine_crg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        else:
-            return int(numpy_int_multiset_hash(self._get_colors()))
+        return color_refine_crg(self)
 
     @override
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, self.__class__):
+        if type(other) is not type(self):
             return NotImplemented
         if not self or not other:
-            return type(self) is type(other) and len(self) == len(other)
+            return len(self) == len(other)
 
         o_color_array = other._get_colors()
         s_color_array = self._get_colors()

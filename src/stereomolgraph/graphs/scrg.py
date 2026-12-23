@@ -4,16 +4,11 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Generic, Optional
+from typing import TYPE_CHECKING, Generic, Optional
 
-import numpy as np
 from typing_extensions import Self, TypeVar, override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_scrg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
+from stereomolgraph.algorithms.circular import color_refine_scrg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance, GeometryProtocol
 from stereomolgraph.graphs.crg import Change, CondensedReactionGraph
@@ -27,6 +22,9 @@ from stereomolgraph.stereodescriptors import (
 from stereomolgraph.xyz2graph import (
     stero_from_geometry,
 )
+
+if TYPE_CHECKING:
+    import numpy as np
 
 S = TypeVar("S", bound="Stereo")
 
@@ -63,21 +61,14 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
-        return color_refine_scrg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        return int(numpy_int_multiset_hash(self._get_colors()))
+        return color_refine_scrg(self)
 
     @override
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, self.__class__):
+        if type(other) is not type(self):
             return NotImplemented
         if not self or not other:
-            return type(self) is type(other) and len(self) == len(other)
+            return len(self) == len(other)
 
         o_color_array = other._get_colors()
         s_color_array = self._get_colors()
@@ -364,9 +355,9 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         :param mapping: Mapping of old atom ids to new atom ids
         :param copy: If the graph should be copied before relabeling,
                      defaults to True
-        :return: Returns the relabeled graph or None if copy is False
+        :return: The relabeled copy or this graph for an in-place relabeling
         """
-        relabeled_scrg = self.__class__(super().relabel_atoms(mapping, copy=copy))
+        relabeled_scrg = super().relabel_atoms(mapping, copy=copy)
 
         atom_stereo_change: defaultdict[AtomId, ChangeDict[AtomStereo]] = defaultdict(
             ChangeDict[AtomStereo]
@@ -380,7 +371,7 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
                     tuple(mapping.get(atom, atom) for atom in atom_stereo.atoms),
                     atom_stereo.parity,
                 )
-                atom_stereo_change[mapping[atom]][stereo_change] = new_stereo
+                atom_stereo_change[mapping.get(atom, atom)][stereo_change] = new_stereo
 
         bond_stereo_change: defaultdict[Bond, ChangeDict[BondStereo]] = defaultdict(
             ChangeDict[BondStereo]
@@ -390,20 +381,15 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
             for stereo_change, bond_stereo in stereo_change_dict.items():
                 if bond_stereo is None:
                     continue
-                new_bond = Bond(mapping[a] for a in bond)
+                new_bond = Bond(mapping.get(a, a) for a in bond)
                 new_stereo = bond_stereo.__class__(
                     tuple(mapping.get(atom, atom) for atom in bond_stereo.atoms),
                     bond_stereo.parity,
                 )
                 bond_stereo_change[new_bond][stereo_change] = new_stereo
 
-        if copy is True:
-            relabeled_scrg._atom_stereo_change = atom_stereo_change
-            relabeled_scrg._bond_stereo_change = bond_stereo_change
-        else:
-            self._atom_stereo_change = atom_stereo_change
-            self._bond_stereo_change = bond_stereo_change
-
+        relabeled_scrg._atom_stereo_change = atom_stereo_change
+        relabeled_scrg._bond_stereo_change = bond_stereo_change
         return relabeled_scrg
 
     @override

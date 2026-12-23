@@ -49,10 +49,18 @@ def attribute_matcher(
     bond_attributes: Collection[str],
 ) -> AttributeMatch | None:
     """Check selected attributes and reaction labels as each atom is mapped."""
+    from stereomolgraph.graphs.crg import CondensedReactionGraph
+
+    reaction = isinstance(g1, CondensedReactionGraph) or isinstance(
+        g2, CondensedReactionGraph
+    )
+    if not (reaction or atom_attributes or bond_attributes):
+        return None
+    required = ("reaction",) if reaction else ()
     atoms1 = _selected_attributes(g1.atoms_with_attributes, atom_attributes)
     atoms2 = _selected_attributes(g2.atoms_with_attributes, atom_attributes)
-    bonds1 = _selected_attributes(g1.bonds_with_attributes, bond_attributes, "reaction")
-    bonds2 = _selected_attributes(g2.bonds_with_attributes, bond_attributes, "reaction")
+    bonds1 = _selected_attributes(g1.bonds_with_attributes, bond_attributes, *required)
+    bonds2 = _selected_attributes(g2.bonds_with_attributes, bond_attributes, *required)
     if not (atoms1 or atoms2 or bonds1 or bonds2):
         return None
 
