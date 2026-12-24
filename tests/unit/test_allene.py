@@ -7,9 +7,8 @@ from stereomolgraph.graph2rdmol import stereo_condensed_reaction_graph_to_rdmol
 from stereomolgraph.stereodescriptors import Allene
 
 
-def _allene(smiles, permutation=1):
+def _allene(smiles, permutation=1, *, center=2):
     mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
-    _, center, _ = mol.GetSubstructMatch(Chem.MolFromSmarts("C=C=C"))
     atom = mol.GetAtomWithIdx(center)
     atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
     if permutation is not None:
@@ -107,7 +106,7 @@ def test_allene_json_roundtrip_after_relabeling():
 
 
 def test_allene_stereo_change():
-    graph, center = _allene("FCCCC(CCCCl)=C=C(Br)I")
+    graph, center = _allene("FCCCC(CCCCl)=C=C(Br)I", center=9)
     assert graph != graph.enantiomer()
     reaction = StereoCondensedReactionGraph(graph)
     stereo = reaction.get_atom_stereo(center)
@@ -117,7 +116,7 @@ def test_allene_stereo_change():
 
 
 def test_allene_ligand_replacement():
-    graph, center = _allene("FC(Cl)=C=C(Br)I.[Cl-]")
+    graph, center = _allene("FC(Cl)=C=C(Br)I.[Cl-]", center=3)
     product = graph.relabel_atoms({2: 7, 7: 2})
     reaction = StereoCondensedReactionGraph.from_graphs(graph, product)
     mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)
@@ -126,7 +125,7 @@ def test_allene_ligand_replacement():
 
 
 def test_fleeting_bond_at_unchanged_allene():
-    graph, center = _allene("FC(Cl)=C=C(Br)I.[Cl-]")
+    graph, center = _allene("FC(Cl)=C=C(Br)I.[Cl-]", center=3)
     reaction = StereoCondensedReactionGraph(graph)
     reaction.add_fleeting_bond(1, 7)
     mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)
@@ -136,7 +135,7 @@ def test_fleeting_bond_at_unchanged_allene():
 
 
 def test_fleeting_bond_at_octahedral_substituent():
-    graph, center = _allene("[Cl-].FC=C=C([S@OH1](F)(F)(F)(F)F)I")
+    graph, center = _allene("[Cl-].FC=C=C([S@OH1](F)(F)(F)(F)F)I", center=3)
     reaction = StereoCondensedReactionGraph(graph)
     reaction.add_fleeting_bond(0, 5)
     mol, _ = stereo_condensed_reaction_graph_to_rdmol(reaction)

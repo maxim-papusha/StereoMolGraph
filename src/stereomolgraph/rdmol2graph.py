@@ -23,12 +23,19 @@ from stereomolgraph.stereodescriptors import (
 )
 
 
-# Each end of C=C=C has two explicit substituents.
-_ALLENE = Chem.MolFromSmarts("[#6D3]=[#6D2]=[#6D3]")
-
-
 def _allene_centers(mol: Chem.Mol) -> set[int]:
-    return {center for _, center, _ in mol.GetSubstructMatches(_ALLENE, maxMatches=0)}
+    """Find C=C=C centers with two explicit substituents at each end."""
+    return {
+        atom.GetIdx()
+        for atom in mol.GetAtoms()
+        if atom.GetAtomicNum() == 6
+        and atom.GetDegree() == 2
+        and all(b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds())
+        and all(
+            end.GetAtomicNum() == 6 and end.GetDegree() == 3
+            for end in atom.GetNeighbors()
+        )
+    }
 
 
 def _allene_from_neighbors(
