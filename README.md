@@ -56,8 +56,8 @@ If you use **StereoMolGraph**, please cite the relevant publication(s):
    [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.5c02523-ffcc00?style=flat-square)](https://doi.org/10.1021/acs.jcim.5c02523)
    [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-StereoMolGraph)
 
-2. M. Papusha and K. Leonhard, “**Circular Stereo Algorithm** and Fingerprint for Chiral Resonance Invariant Molecular Representation,” *ChemRxiv*, 2026, preprint.
-   [![DOI](https://img.shields.io/badge/DOI-10.26434%2Fchemrxiv.15002723%2Fv1-ffcc00?style=flat-square)](https://doi.org/10.26434/chemrxiv.15002723/v1)
+2. M. Papusha and K. Leonhard, “A **Stereochemistry-Aware Circular Algorithm** and Fingerprint for Resonance-Invariant Molecular Representation,” *ChemRxiv*, 2026, preprint.
+   [![DOI](https://img.shields.io/badge/DOI-10.26434%2Fchemrxiv.15002723%2Fv2-ffcc00?style=flat-square)](https://doi.org/10.26434/chemrxiv.15002723/v2)
    [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-CircularStereoAlgorithm)
 
 3. M. Papusha, A. V. Copan, B. Rotavera, and K. Leonhard, “**Symmetry Numbers**: A Flexible Approach for Molecules and Transition States,” *J. Phys. Chem. A*, 2026.
@@ -82,12 +82,12 @@ If you use **StereoMolGraph**, please cite the relevant publication(s):
 
 @article{Papusha2026CircularStereoAlgorithm,
   author  = {Papusha, Maxim and Leonhard, Kai},
-  title   = {Circular Stereo Algorithm and Fingerprint for Chiral Resonance
-             Invariant Molecular Representation},
+  title   = {A Stereochemistry-Aware Circular Algorithm and Fingerprint for
+             Resonance-Invariant Molecular Representation},
   journal = {ChemRxiv},
   year    = {2026},
   note    = {Preprint},
-  doi     = {10.26434/chemrxiv.15002723/v1},
+  doi     = {10.26434/chemrxiv.15002723/v2},
 }
 
 @article{Papusha2026SymmetryNumbers,

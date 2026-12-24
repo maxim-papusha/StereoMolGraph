@@ -50,7 +50,7 @@ Magic Methods
 StereoMolGraph implements the following magic methods:
 
 * ``__eq__``: based on :doc:`graph isomorphism </reference/algorithms/isomorphism>` and stereochemical equivalence :cite:`papusha2026stereomolgraph`
-* ``__hash__``: based on Circular Stereo Algorithm :cite:`papusha2026circular`
+* ``__hash__``: based on the Stereochemistry-Aware Circular Algorithm :cite:`papusha2026circular`
 
 Citations
 =========
