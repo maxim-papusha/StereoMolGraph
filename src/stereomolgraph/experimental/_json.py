@@ -59,14 +59,14 @@ def _stereo_sections(
     """Use the same numeric site order in the graph and each reaction stage."""
     sections: dict[str, Any] = {}
     if atoms:
-        sections["Atom Stereo"] = {
-            atom: _stereo_payload(atoms[atom]) for atom in sorted(atoms)
-        }
+        sections["Atom Stereo"] = [
+            (atom, _stereo_payload(atoms[atom])) for atom in sorted(atoms)
+        ]
     if bonds:
-        sections["Bond Stereo"] = {
-            json.dumps(sorted(bond)): _stereo_payload(bonds[bond])
+        sections["Bond Stereo"] = [
+            (sorted(bond), _stereo_payload(bonds[bond]))
             for bond in sorted(bonds, key=sorted)
-        }
+        ]
     return sections
 
 
@@ -86,18 +86,25 @@ def _stage_stereo(
     return _stereo_sections(atoms, bonds)
 
 
+def _stereo_entries(records: Any):
+    """Read numeric site entries and older objects keyed by JSON-encoded sites."""
+    if isinstance(records, dict):
+        return ((json.loads(site), entry) for site, entry in records.items())
+    return records
+
+
 def _legacy_changes(data: dict[str, Any]) -> dict[str, Any]:
     """Convert separate bond lists and site-first stereo changes to stages."""
     stages = {}
     for change in _STAGES:
         stage = {"Bonds": data.get(f"{change.name.title()} Bonds", [])}
         for section in ("Atom Stereo", "Bond Stereo"):
-            records = data.get(f"{section} Changes", {})
-            stage[section] = {
-                site: changes[change.name]
-                for site, changes in records.items()
+            records = data.get(f"{section} Changes", [])
+            stage[section] = [
+                (site, changes[change.name])
+                for site, changes in _stereo_entries(records)
                 if changes.get(change.name)
-            }
+            ]
         stages[change.name] = stage
     return stages
 
@@ -107,8 +114,9 @@ class JSONHandler:
 
     Unchanged bonds and stereo are stored at the graph level. Each nonempty
     stage under "Changes" (BROKEN, FLEETING, FORMED) uses the same "Bonds",
-    "Atom Stereo" and "Bond Stereo" sections. Empty sections are omitted
-    within stages. Legacy reaction files are accepted on input.
+    "Atom Stereo" and "Bond Stereo" sections. Stereo entries use ``[id, data]``
+    for atoms and ``[[i, j], data]`` for bonds. Empty sections are omitted
+    within stages. Legacy reaction files and string keys are accepted on input.
     """
 
     @staticmethod
@@ -160,13 +168,19 @@ class JSONHandler:
         return json.dumps(cls.as_dict(graph))
 
     @staticmethod
-    def _stereo_from_payload(payload: Any):
+    def _stereo_from_payload(payload: Any, site: int | list[int]):
         if not payload:
             return None
         class_name, (atoms, parity) = next(iter(payload.items()))
         stereo_cls = STEREO_CLASSES[class_name]
         stereo_atoms = tuple(None if atom is None else int(atom) for atom in atoms)
-        return stereo_cls(stereo_atoms, parity)
+        stereo = stereo_cls(stereo_atoms, parity)
+        if isinstance(site, list):
+            if stereo.bond != frozenset(site):
+                raise ValueError(f"Stereo descriptor does not match bond {site}")
+        elif stereo.central_atom != site:
+            raise ValueError(f"Stereo descriptor does not match atom {site}")
+        return stereo
 
     @classmethod
     def json_deserialize(cls, payload: str, freeze=True) -> MolGraph:
@@ -197,15 +211,14 @@ class JSONHandler:
                     graph.add_bond(*map(int, bond), reaction=change)
 
         if isinstance(graph, StereoMolGraph):
-            for entry in graph_payload.get("Atom Stereo", {}).values():
-                stereo_obj = cls._stereo_from_payload(entry)
-                if stereo_obj is not None:
-                    graph.set_atom_stereo(stereo_obj)
-
-            for entry in graph_payload.get("Bond Stereo", {}).values():
-                stereo_obj = cls._stereo_from_payload(entry)
-                if stereo_obj is not None:
-                    graph.set_bond_stereo(stereo_obj)
+            for section, setter in (
+                ("Atom Stereo", graph.set_atom_stereo),
+                ("Bond Stereo", graph.set_bond_stereo),
+            ):
+                for site, entry in _stereo_entries(graph_payload.get(section, [])):
+                    stereo = cls._stereo_from_payload(entry, site)
+                    if stereo is not None:
+                        setter(stereo)
 
         if isinstance(graph, StereoCondensedReactionGraph):
             # Each setter replaces all stages at a site, so collect them first.
@@ -215,11 +228,11 @@ class JSONHandler:
             ):
                 by_site = defaultdict(dict)
                 for name, stage in stages.items():
-                    for entry in stage.get(section, {}).values():
-                        stereo = cls._stereo_from_payload(entry)
+                    for site, entry in _stereo_entries(stage.get(section, [])):
+                        stereo = cls._stereo_from_payload(entry, site)
                         if stereo is not None:
-                            site = getattr(stereo, site_attr)
-                            by_site[site][Change[name].value] = stereo
+                            key = getattr(stereo, site_attr)
+                            by_site[key][Change[name].value] = stereo
                 for records in by_site.values():
                     setter(**records)
 

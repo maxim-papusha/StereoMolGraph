@@ -4,6 +4,7 @@
 ## [unreleased]
 
 - Serialize canonically numbered graphs deterministically with `JSONHandler`.
+  Store stereo sites as numeric atom IDs or pairs of IDs.
   Group bond and stereo changes by reaction stage and read older JSON files.
 - Add `canon_atom_num()` for canonical numbering of molecules and reactions.
   Order reactions by center connectivity, full connectivity and bond changes,
