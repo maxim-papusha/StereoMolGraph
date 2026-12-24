@@ -69,15 +69,14 @@ def set_bond_orders(
 
     valence_graph = graph
     if axes:
-        # Reserve the pi bonds and any implicit H in the single-bond input.
+        # Reserve one valence at each end of each allene pi bond.
         valence_graph = MolGraph(graph)
         hydrogen = max(graph.atoms) + 1
-        for axis in axes:
-            for carbon in axis:
-                for _ in range(4 - len(valence_graph.bonded_to(carbon))):
-                    valence_graph.add_atom(hydrogen, "H")
-                    valence_graph.add_bond(carbon, hydrogen)
-                    hydrogen += 1
+        for center, left, right in axes:
+            for carbon in (left, center, center, right):
+                valence_graph.add_atom(hydrogen, "H")
+                valence_graph.add_bond(carbon, hydrogen)
+                hydrogen += 1
 
     bo = connectivity2bond_orders(
         graph=valence_graph,
@@ -246,14 +245,6 @@ def stereo_mol_graph_to_rdmol(
 
             for bond in rd_atom.GetBonds():
                 bond.SetBondType(Chem.BondType.DOUBLE)
-                end = bond.GetOtherAtom(rd_atom)
-                if end.GetDegree() == 2:
-                    if generate_bond_orders:
-                        end.SetNoImplicit(False)
-                        end.UpdatePropertyCache(strict=False)
-                    else:
-                        # Unspecified ligand bonds cannot imply the H count.
-                        end.SetNumExplicitHs(1)
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
             rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
 
@@ -579,8 +570,8 @@ def stereo_condensed_reaction_graph_to_rdmol(
             center, left, right, l1, l2, r1, r2 = atom_stereo.atoms
             if (
                 ts_smg.bonded_to(center) != {left, right}
-                or ts_smg.bonded_to(left) != {center, l1, l2} - {None}
-                or ts_smg.bonded_to(right) != {center, r1, r2} - {None}
+                or ts_smg.bonded_to(left) != {center, l1, l2}
+                or ts_smg.bonded_to(right) != {center, r1, r2}
             ):
                 ts_smg.delete_atom_stereo(center)
 

@@ -334,8 +334,6 @@ class StereoMolGraph(MolGraph):
         Stereo information is conserved for tetrahedral atoms and
         double bonds.
 
-        One exception applies to allenes, where one H per end may be implicit.
-
         :param rdmol: RDKit Mol object
         :param stereo_complete: If True, we assume that the stereochemistry
                                 in the RDKit Mol is complete and all non chiral

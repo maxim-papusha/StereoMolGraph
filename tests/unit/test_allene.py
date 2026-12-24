@@ -8,7 +8,7 @@ from stereomolgraph.stereodescriptors import Allene
 
 
 def _allene(smiles, permutation=1):
-    mol = Chem.MolFromSmiles(smiles)
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
     _, center, _ = mol.GetSubstructMatch(Chem.MolFromSmarts("C=C=C"))
     atom = mol.GetAtomWithIdx(center)
     atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
@@ -18,12 +18,12 @@ def _allene(smiles, permutation=1):
 
 
 def test_allene_descriptor_permutations():
-    stereo = Allene((0, 1, 2, None, 3, 4, 5), 1)
-    assert stereo == Allene((0, 2, 1, 4, 5, None, 3), 1)
-    assert stereo == Allene((0, 1, 2, 3, None, 5, 4), 1)
+    stereo = Allene((0, 1, 2, 3, 4, 5, 6), 1)
+    assert stereo == Allene((0, 2, 1, 5, 6, 3, 4), 1)
+    assert stereo == Allene((0, 1, 2, 4, 3, 6, 5), 1)
     assert stereo.invert() == Allene(stereo.atoms, -1)
     assert stereo != stereo.invert()
-    assert not Allene(stereo.atoms).includes(Allene((0, 1, 2, None, 4, 3, 5), 1))
+    assert not Allene(stereo.atoms).includes(Allene((0, 1, 2, 3, 5, 4, 6), 1))
 
 
 @pytest.mark.parametrize(
@@ -32,12 +32,13 @@ def test_allene_descriptor_permutations():
 )
 def test_rdkit_allene_roundtrip(permutation, parity, generate_orders):
     graph, center = _allene("FC=C=C(Br)I", permutation)
-    expected = Allene((2, 1, 3, 0, None, 4, 5), parity)
+    expected = Allene((2, 1, 3, 0, 6, 4, 5), parity)
     assert graph.get_atom_stereo(center) == expected
     assert not graph.bond_stereo
 
     output = graph.to_rdmol(generate_bond_orders=generate_orders)
-    assert output.GetAtomWithIdx(1).GetTotalNumHs() == 1
+    assert output.GetAtomWithIdx(6).GetAtomicNum() == 1
+    assert output.GetBondBetweenAtoms(1, 6) is not None
     Chem.SanitizeMol(output)
     atom = output.GetAtomWithIdx(center)
     assert atom.GetChiralTag() == Chem.ChiralType.CHI_ALLENE
@@ -59,17 +60,18 @@ def test_allene_with_octahedral_substituent(smiles, generate_orders):
     assert StereoMolGraph.from_rdmol(mol) == graph
 
 
-def test_untagged_allene_keeps_terminal_hydrogens():
-    mol = Chem.MolFromSmiles("FC=C=CF", sanitize=False)
-    graph = StereoMolGraph.from_rdmol(mol, resonance=False)
-    assert graph.get_atom_stereo(2) == Allene((2, 1, 3, 0, None, 4, None))
+def test_untagged_allene_preserves_adjacent_nitrile():
+    mol = Chem.AddHs(Chem.MolFromSmiles("FC=C=CC#N"))
+    graph = StereoMolGraph.from_rdmol(mol)
+    assert graph.get_atom_stereo(2) == Allene((2, 1, 3, 0, 6, 4, 7))
     assert not graph.bond_stereo
     mol = graph.to_rdmol()
     Chem.SanitizeMol(mol)
-    assert all(end.GetTotalNumHs() == 1 for end in mol.GetAtomWithIdx(2).GetNeighbors())
+    assert mol.GetBondBetweenAtoms(4, 5).GetBondType() == Chem.BondType.TRIPLE
+    assert not any(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
 
 
-def test_allene_does_not_replace_a_radical_with_hydrogen():
+def test_tagged_allene_requires_two_substituents_per_end():
     with pytest.raises(ValueError, match="allene"):
         _allene("F[C]=C=C(Br)I")
 
@@ -98,10 +100,10 @@ def test_skip_resonance_forms_that_create_an_allene():
 
 def test_allene_json_roundtrip_after_relabeling():
     graph, _ = _allene("FC=C=C(Br)I")
-    relabeled = graph.relabel_atoms(dict(enumerate((42, 0, 11, 7, -4, 99))))
+    relabeled = graph.relabel_atoms(dict(enumerate((42, 0, 11, 7, -4, 99, 5))))
     restored = JSONHandler.json_deserialize(JSONHandler.json_serialize(relabeled))
     assert restored == graph
-    assert restored.get_atom_stereo(11) == Allene((11, 0, 7, 42, None, -4, 99), 1)
+    assert restored.get_atom_stereo(11) == Allene((11, 0, 7, 42, 5, -4, 99), 1)
 
 
 def test_allene_stereo_change():
