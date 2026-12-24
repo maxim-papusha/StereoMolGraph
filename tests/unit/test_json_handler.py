@@ -164,6 +164,8 @@ def test_json_roundtrip_stereo_condensed_reaction_graph(
 ) -> None:
     serialized = JSONHandler.json_serialize(sample_scrg)
     payload = json.loads(serialized)["StereoCondensedReactionGraph"]
+    assert [atom for atom, _ in payload["Atom Stereo"]] == [7]
+    assert [atom for atom, _ in payload["Atom Stereo Changes"]] == [1, 3]
     assert [bond for bond, _ in payload["Bond Stereo Changes"]] == [[1, 3]]
     deserialized = JSONHandler.json_deserialize(serialized)
 
@@ -184,6 +186,12 @@ def test_json_roundtrip_stereo_condensed_reaction_graph(
             deserialized.bond_stereo_changes[bond].keys()
             == sample_scrg.bond_stereo_changes[bond].keys()
         )
+
+    for section in ("Atom Stereo", "Atom Stereo Changes"):
+        payload[section] = dict(payload[section])
+    legacy = json.dumps({"StereoCondensedReactionGraph": payload})
+    restored = JSONHandler.json_deserialize(legacy)
+    assert JSONHandler.json_serialize(restored) == serialized
 
 
 def test_json_roundtrip_from_dict(sample_molgraph: MolGraph) -> None:

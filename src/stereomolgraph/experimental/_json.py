@@ -40,12 +40,19 @@ STEREO_CLASSES: dict[str, type] = {
 }
 
 
+def _atom_entries(records: Any):
+    """Read numeric atom entries and older objects keyed by atom ID."""
+    if isinstance(records, dict):
+        return ((int(atom), entry) for atom, entry in records.items())
+    return records
+
+
 class JSONHandler:
     """Serialize and deserialize StereoMolGraph-related graphs to JSON.
 
     Each atom is ``[id, symbol]`` or ``[id, symbol, mass_number]``.
-    Extra JSON-compatible atom attributes use ``[id, attributes]``.
-    Bond attributes, bond stereo and bond stereo changes use ``[[i, j], data]``.
+    Attributes, stereo and stereo changes use ``[id, data]`` for atoms and
+    ``[[i, j], data]`` for bonds. Older atom stereo objects are accepted.
     Older string keys for bond stereo and its changes are unsupported.
     """
 
@@ -73,14 +80,12 @@ class JSONHandler:
                 data.setdefault("Bond Attributes", []).append((bond, attrs))
 
         if isinstance(graph, StereoMolGraph):
-            atom_stereos: dict[Any, Any] = {}
-
+            atom_stereos = []
             for atom, stereo in graph.atom_stereo.items():
-                atom_stereos[atom] = {
-                    stereo.__class__.__name__: (stereo.atoms, stereo.parity)
-                }
+                descriptor = {type(stereo).__name__: (stereo.atoms, stereo.parity)}
+                atom_stereos.append((atom, descriptor))
             if atom_stereos:
-                data["Atom Stereo"] = atom_stereos
+                data["Atom Stereo"] = sorted(atom_stereos)
 
             bond_stereos = []
             for bond, stereo in graph.bond_stereo.items():
@@ -90,8 +95,7 @@ class JSONHandler:
                 data["Bond Stereo"] = sorted(bond_stereos)
 
         if isinstance(graph, StereoCondensedReactionGraph):
-            atom_changes: dict[Any, Any] = {}
-
+            atom_changes = []
             for atom, change_dict in graph.atom_stereo_changes.items():
                 atom_change_dict: dict[str, Any] = {}
                 for change, stereo in change_dict.items():
@@ -103,9 +107,9 @@ class JSONHandler:
                             )
                         }
                 if atom_change_dict:
-                    atom_changes[atom] = atom_change_dict
+                    atom_changes.append((atom, atom_change_dict))
             if atom_changes:
-                data["Atom Stereo Changes"] = atom_changes
+                data["Atom Stereo Changes"] = sorted(atom_changes)
 
             bond_changes = []
             for bond, change_dict in graph.bond_stereo_changes.items():
@@ -130,15 +134,18 @@ class JSONHandler:
         return json.dumps(cls.as_dict(graph))
 
     @staticmethod
-    def _stereo_from_payload(payload: Any, bond: list[int] | None = None):
+    def _stereo_from_payload(payload: Any, site: int | list[int]):
         if not payload:
             return None
         class_name, (atoms, parity) = next(iter(payload.items()))
         stereo_cls = STEREO_CLASSES[class_name]
         stereo_atoms = tuple(None if atom is None else int(atom) for atom in atoms)
         stereo = stereo_cls(stereo_atoms, parity)
-        if bond is not None and stereo.bond != frozenset(bond):
-            raise ValueError(f"Stereo descriptor does not match bond {bond}")
+        if isinstance(site, list):
+            if stereo.bond != frozenset(site):
+                raise ValueError(f"Stereo descriptor does not match bond {site}")
+        elif stereo.central_atom != site:
+            raise ValueError(f"Stereo descriptor does not match atom {site}")
         return stereo
 
     @classmethod
@@ -178,8 +185,8 @@ class JSONHandler:
                 graph.set_bond_attribute(atom1, atom2, name, value)
 
         if isinstance(graph, StereoMolGraph):
-            for entry in graph_payload.get("Atom Stereo", {}).values():
-                stereo_obj = cls._stereo_from_payload(entry)
+            for atom, entry in _atom_entries(graph_payload.get("Atom Stereo", [])):
+                stereo_obj = cls._stereo_from_payload(entry, atom)
                 if stereo_obj is not None:
                     graph.set_atom_stereo(stereo_obj)
 
@@ -189,10 +196,11 @@ class JSONHandler:
                     graph.set_bond_stereo(stereo_obj)
 
         if isinstance(graph, StereoCondensedReactionGraph):
-            for change_dict in graph_payload.get("Atom Stereo Changes", {}).values():
-                broken = cls._stereo_from_payload(change_dict.get("BROKEN"))
-                formed = cls._stereo_from_payload(change_dict.get("FORMED"))
-                fleeting = cls._stereo_from_payload(change_dict.get("FLEETING"))
+            atom_changes = graph_payload.get("Atom Stereo Changes", [])
+            for atom, change_dict in _atom_entries(atom_changes):
+                broken = cls._stereo_from_payload(change_dict.get("BROKEN"), atom)
+                formed = cls._stereo_from_payload(change_dict.get("FORMED"), atom)
+                fleeting = cls._stereo_from_payload(change_dict.get("FLEETING"), atom)
                 if any((broken, formed, fleeting)):
                     graph.set_atom_stereo_change(
                         broken=broken,
