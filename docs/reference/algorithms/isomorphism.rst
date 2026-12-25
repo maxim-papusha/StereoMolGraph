@@ -30,6 +30,7 @@ For reactions, set ``bond_change=True`` to compare changes on mapped bonds.
 Set ``stereo_change=True`` with a stereo mode of ``"exact"`` or ``"includes"``
 to compare broken, fleeting and formed descriptors separately. For example,
 a formed-only pattern allows an additional broken descriptor in inclusion mode.
+Reaction subgraphs retain each stage whose real atoms are all selected.
 
 Both functions accept ``atom_labels`` in each graph's atom order. For subgraph
 searches, use labels that stay comparable across different neighborhoods.

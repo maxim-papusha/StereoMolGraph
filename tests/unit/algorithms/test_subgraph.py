@@ -340,3 +340,39 @@ def test_missing_ligand_is_not_an_unconstrained_query(change):
                 pattern, target, stereo="includes", stereo_change=True
             )
         )
+
+
+def test_extracted_reaction_pattern_rejects_reverse(subgraph_stereo):
+    reactant = _stereo_fragment(subgraph_stereo)
+    product = reactant.copy()
+    _set_stereo_constraint(reactant, subgraph_stereo)
+    _set_stereo_constraint(product, _alternative_stereo(subgraph_stereo))
+    reaction = StereoCondensedReactionGraph.from_graphs(reactant, product)
+    pattern = reaction.subgraph(iter(reaction.active_atoms(stereo=True)))
+
+    def matches(target):
+        return list(
+            vf2pp_all_subgraph_matches(
+                pattern, target, stereo="includes", stereo_change=True
+            )
+        )
+
+    assert matches(reaction) == [{atom: atom for atom in reaction.atoms}]
+    assert not matches(reaction.reverse_reaction())
+
+
+def test_extraction_retains_each_complete_stage_independently():
+    broken = Tetrahedral((0, 1, 2, 3, 4), 1)
+    formed = Tetrahedral((0, 1, 2, 3, 5), -1)
+    fleeting = Tetrahedral((0, 1, 2, 3, None), 1)
+    reaction = _stereo_fragment(broken, StereoCondensedReactionGraph)
+    reaction.add_atom(5, "Cl")
+    reaction.add_formed_bond(0, 5)
+    reaction.set_atom_stereo_change(broken=broken, formed=formed, fleeting=fleeting)
+
+    pattern = reaction.subgraph(range(5))
+    assert pattern.get_atom_stereo_change(0) == {
+        Change.BROKEN: broken,
+        Change.FLEETING: fleeting,
+    }
+    assert not reaction.subgraph(range(3)).atom_stereo_changes
