@@ -15,9 +15,11 @@
 
 ### Fixed
 
-- Fix VF2++ reaction labels (#66) and allow atom and bond attribute checks.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
+- Preserve bond and stereo changes in reaction graph equality and symmetry (#66).
+  Use `bond_change=True` in VF2++ to match formed, broken and fleeting bonds.
+- Handle empty graphs and require the same graph type for equality.
 
 ## [0.0.21b]
 
