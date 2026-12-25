@@ -12,14 +12,11 @@ mappings from pattern atoms to target atoms. Both modes preserve all pattern
 bonds and allow additional neighbors outside the match. Equal sizes are
 allowed. The empty pattern yields one empty mapping.
 
-* ``induced=True`` preserves non-bonds too. A three-atom path can match part
-  of a longer chain but cannot match a triangle.
-* ``induced=False`` allows extra bonds between mapped atoms. A three-atom
-  path can match a triangle, and separate components may map to bonded atoms.
-
-When the mode is fixed, ``vf2pp_all_subgraph_isomorphisms(pattern, target)``
-selects induced matching and ``vf2pp_all_monomorphisms(pattern, target)``
-selects non-induced matching. Both accept the same label and stereo options.
+* ``induced=True`` (induced subgraph isomorphism) preserves non-bonds too.
+  A three-atom path matches part of a longer chain but cannot match a triangle.
+* ``induced=False`` (monomorphism) allows extra bonds between mapped atoms.
+  A three-atom path can match a triangle, and separate components may map to
+  bonded atoms.
 
 Stereochemistry and reaction labels
 -----------------------------------
@@ -45,7 +42,7 @@ to compare broken, fleeting and formed descriptors separately. For example,
 a formed-only pattern allows an additional broken descriptor in inclusion mode.
 Reaction subgraphs retain each stage whose real atoms are all selected.
 
-All functions accept ``atom_labels`` in each graph's atom order. For subgraph
+Both functions accept ``atom_labels`` in each graph's atom order. For subgraph
 searches, use labels that stay comparable across different neighborhoods.
 
 Migrating existing calls

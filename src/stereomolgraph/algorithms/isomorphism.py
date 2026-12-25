@@ -340,54 +340,6 @@ def vf2pp_all_subgraph_matches(
         )
 
 
-def vf2pp_all_subgraph_isomorphisms(
-    pattern: MolGraph,
-    target: MolGraph,
-    atom_labels: _AtomLabels | None = None,
-    *,
-    stereo: _StereoMode = "ignore",
-    stereo_change: bool = False,
-    bond_change: bool = False,
-) -> Iterator[dict[AtomId, AtomId]]:
-    """Map pattern to target, preserving both bonds and non-bonds.
-
-    Equivalent to :func:`vf2pp_all_subgraph_matches` with ``induced=True``.
-    """
-    return vf2pp_all_subgraph_matches(
-        pattern,
-        target,
-        atom_labels,
-        induced=True,
-        stereo=stereo,
-        stereo_change=stereo_change,
-        bond_change=bond_change,
-    )
-
-
-def vf2pp_all_monomorphisms(
-    pattern: MolGraph,
-    target: MolGraph,
-    atom_labels: _AtomLabels | None = None,
-    *,
-    stereo: _StereoMode = "ignore",
-    stereo_change: bool = False,
-    bond_change: bool = False,
-) -> Iterator[dict[AtomId, AtomId]]:
-    """Map pattern to target, allowing extra bonds between mapped atoms.
-
-    Equivalent to :func:`vf2pp_all_subgraph_matches` with ``induced=False``.
-    """
-    return vf2pp_all_subgraph_matches(
-        pattern,
-        target,
-        atom_labels,
-        induced=False,
-        stereo=stereo,
-        stereo_change=stereo_change,
-        bond_change=bond_change,
-    )
-
-
 def _vf2pp_search(
     params: _Parameters,
     state: _State,

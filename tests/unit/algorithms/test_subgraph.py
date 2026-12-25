@@ -3,8 +3,6 @@ import pytest
 
 from stereomolgraph.algorithms.isomorphism import (
     vf2pp_all_isomorphisms,
-    vf2pp_all_monomorphisms,
-    vf2pp_all_subgraph_isomorphisms,
     vf2pp_all_subgraph_matches,
 )
 from stereomolgraph.graphs import (
@@ -87,9 +85,7 @@ def _larger_stereo_target(graph, stereo):
     }
 
 
-@pytest.mark.parametrize(
-    "search", [vf2pp_all_subgraph_isomorphisms, vf2pp_all_monomorphisms]
-)
+@pytest.mark.parametrize("induced", [True, False])
 @pytest.mark.parametrize("change", [None, Change.FORMED])
 @pytest.mark.parametrize(
     "required,candidate,matches",
@@ -106,7 +102,7 @@ def _larger_stereo_target(graph, stereo):
     ],
 )
 def test_subgraph_stereo_constraints(
-    search, subgraph_stereo, change, required, candidate, matches
+    induced, subgraph_stereo, change, required, candidate, matches
 ):
     stereo = subgraph_stereo
     graph_type = StereoCondensedReactionGraph if change else StereoMolGraph
@@ -127,18 +123,27 @@ def test_subgraph_stereo_constraints(
         _set_stereo_constraint(target, configurations[candidate], change)
     target, mapping = _larger_stereo_target(target, stereo)
 
-    assert list(search(pattern, target)) == [mapping]
+    assert list(vf2pp_all_subgraph_matches(pattern, target, induced=induced)) == [
+        mapping
+    ]
     assert list(
-        search(
+        vf2pp_all_subgraph_matches(
             pattern,
             target,
+            induced=induced,
             stereo="includes",
             stereo_change=change is not None,
         )
     ) == ([mapping] if matches else [])
     exact = candidate == "equivalent" or required == candidate
     assert list(
-        search(pattern, target, stereo="exact", stereo_change=change is not None)
+        vf2pp_all_subgraph_matches(
+            pattern,
+            target,
+            induced=induced,
+            stereo="exact",
+            stereo_change=change is not None,
+        )
     ) == ([mapping] if exact else [])
 
 
@@ -279,15 +284,12 @@ def test_path_in_triangle():
     # After O maps, both target carbons are on the frontier. The last pattern
     # carbon can still map to either of them in a monomorphism.
     assert not list(vf2pp_all_isomorphisms(pattern, target))
-    assert not list(vf2pp_all_subgraph_isomorphisms(pattern, target))
+    assert not list(vf2pp_all_subgraph_matches(pattern, target, induced=True))
     assert not list(vf2pp_all_subgraph_matches(pattern, target))
     expected = {(0, 1, 2), (0, 2, 1)}
-    for mappings in (
-        vf2pp_all_monomorphisms(pattern, target),
-        vf2pp_all_subgraph_matches(pattern, target, induced=False),
-    ):
-        assert {tuple(m[a] for a in pattern.atoms) for m in mappings} == expected
-    assert not list(vf2pp_all_monomorphisms(target, pattern))
+    mappings = vf2pp_all_subgraph_matches(pattern, target, induced=False)
+    assert {tuple(m[a] for a in pattern.atoms) for m in mappings} == expected
+    assert not list(vf2pp_all_subgraph_matches(target, pattern, induced=False))
 
 
 def test_monomorphism_allows_edges_between_components():
@@ -297,8 +299,10 @@ def test_monomorphism_allows_edges_between_components():
     target = pattern.copy()
     target.add_bond(0, 1)
 
-    assert not list(vf2pp_all_subgraph_isomorphisms(pattern, target))
-    assert sorted(m[0] for m in vf2pp_all_monomorphisms(pattern, target)) == [0, 1]
+    assert not list(vf2pp_all_subgraph_matches(pattern, target, induced=True))
+    assert sorted(
+        m[0] for m in vf2pp_all_subgraph_matches(pattern, target, induced=False)
+    ) == [0, 1]
 
 
 def test_subgraph_accepts_equal_size_with_additional_target_stereo():
@@ -318,10 +322,8 @@ def test_subgraph_accepts_equal_size_with_additional_target_stereo():
         ) == [{atom: atom for atom in pattern.atoms}]
 
 
-@pytest.mark.parametrize(
-    "search", [vf2pp_all_subgraph_isomorphisms, vf2pp_all_monomorphisms]
-)
-def test_subgraph_bond_changes_and_atom_labels(search):
+@pytest.mark.parametrize("induced", [True, False])
+def test_subgraph_bond_changes_and_atom_labels(induced):
     pattern = CondensedReactionGraph()
     pattern.add_atom(0, "C")
     pattern.add_atom(1, "O")
@@ -333,11 +335,16 @@ def test_subgraph_bond_changes_and_atom_labels(search):
     target.add_broken_bond(1, 3)
 
     labels = (np.array([6, 8]), np.array([6, 8, 7, 6]))
-    assert list(search(pattern, target, atom_labels=labels, bond_change=True)) == [
-        {0: 0, 1: 1}
-    ]
+    assert list(
+        vf2pp_all_subgraph_matches(
+            pattern, target, induced=induced, atom_labels=labels, bond_change=True
+        )
+    ) == [{0: 0, 1: 1}]
 
-    assert len(list(search(pattern, target, atom_labels=labels))) == 2
+    mappings = vf2pp_all_subgraph_matches(
+        pattern, target, induced=induced, atom_labels=labels
+    )
+    assert sorted(m[0] for m in mappings) == [0, 3]
 
 
 def test_extra_target_stereo_change():
@@ -422,11 +429,17 @@ def test_extra_bond_does_not_relax_reaction_stereo():
     target.add_broken_bond(1, 2)
     options = dict(stereo="includes", stereo_change=True, bond_change=True)
 
-    assert not list(vf2pp_all_subgraph_isomorphisms(pattern, target, **options))
-    assert list(vf2pp_all_monomorphisms(pattern, target, **options)) == [
-        {atom: atom for atom in pattern.atoms}
-    ]
+    assert not list(
+        vf2pp_all_subgraph_matches(pattern, target, induced=True, **options)
+    )
+    assert list(
+        vf2pp_all_subgraph_matches(pattern, target, induced=False, **options)
+    ) == [{atom: atom for atom in pattern.atoms}]
     target.set_atom_stereo_change(formed=stereo.invert())
-    assert not list(vf2pp_all_monomorphisms(pattern, target, **options))
+    assert not list(
+        vf2pp_all_subgraph_matches(pattern, target, induced=False, **options)
+    )
     target.set_atom_stereo_change(broken=stereo)
-    assert not list(vf2pp_all_monomorphisms(pattern, target, **options))
+    assert not list(
+        vf2pp_all_subgraph_matches(pattern, target, induced=False, **options)
+    )
