@@ -4,6 +4,7 @@
 ## [unreleased]
 
 - Add `includes()` for matching undefined stereo.
+- Add induced subgraph isomorphisms and monomorphisms with exact or directional stereo matching. Select either mode with `vf2pp_all_subgraph_matches(..., induced=...)`. Deprecate the `subgraph` argument of `vf2pp_all_isomorphisms`.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.
@@ -14,6 +15,7 @@
 
 ### Fixed
 
+- Retain complete atom and bond stereo changes when extracting reaction subgraphs.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 - Preserve bond and stereo changes in reaction graph equality and symmetry (#66).

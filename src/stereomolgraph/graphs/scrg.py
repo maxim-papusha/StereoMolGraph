@@ -316,6 +316,27 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         return rev_reac
 
     @override
+    def subgraph(self, atoms: Iterable[AtomId]) -> Self:
+        """Keep each stereo change whose real atoms remain in the subgraph."""
+        graph = super().subgraph(atoms)
+
+        def retained(stages: ChangeDict[S]) -> dict[str, S]:
+            return {
+                stage.value: descriptor
+                for stage, descriptor in stages.items()
+                if descriptor is not None
+                and all(a is None or a in graph.atoms for a in descriptor.atoms)
+            }
+
+        for atom_changes in self._atom_stereo_change.values():
+            if atom_stereo := retained(atom_changes):
+                graph.set_atom_stereo_change(**atom_stereo)
+        for bond_changes in self._bond_stereo_change.values():
+            if bond_stereo := retained(bond_changes):
+                graph.set_bond_stereo_change(**bond_stereo)
+        return graph
+
+    @override
     def copy(self, frozen: bool = False) -> Self:
         """
         :return: returns a copy of self

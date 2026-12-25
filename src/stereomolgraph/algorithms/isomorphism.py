@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import warnings
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from stereomolgraph.algorithms.circular import label_hash
 
@@ -12,23 +13,28 @@ if TYPE_CHECKING:
 
     import numpy as np
 
-    from stereomolgraph.graphs import (
-        AtomId,
-        Bond,
-        MolGraph,
-        StereoCondensedReactionGraph,
-        StereoMolGraph,
-    )
+    from stereomolgraph.graphs import AtomId, Bond, MolGraph
     from stereomolgraph.graphs.crg import Change
     from stereomolgraph.stereodescriptors import Stereo
+
+    _AtomLabels = tuple[
+        np.ndarray[tuple[int], np.dtype[np.int64]],
+        np.ndarray[tuple[int], np.dtype[np.int64]],
+    ]
+    _StereoIndex = dict[AtomId, list[tuple[Change | None, Stereo]]]
+    _Feasibility = Callable[[AtomId, AtomId, "_State", "_Parameters"], bool]
 
     KT = TypeVar("KT", bound=Hashable, covariant=True)
     VT = TypeVar("VT", bound=Hashable, covariant=True)
 
 
+_StereoMode = Literal["ignore", "exact", "includes"]
+
+
 class _Parameters(NamedTuple):
     """
     Parameters of the algorithm.
+    :ivar induced: Whether mapped non-bonds must be preserved
     :ivar g1_nbrhd: Neighborhood of the first graph
     :ivar g2_nbrhd: Neighborhood of the second graph
     :ivar g1_labels: Labels of the first graph
@@ -39,8 +45,7 @@ class _Parameters(NamedTuple):
     :ivar g2_nodes_of_degree: Nodes of the second graph grouped by degree
     :ivar g1_stereo: Stereochemistry of the first graph
     :ivar g2_stereo: Stereochemistry of the second graph
-    :ivar g1_stereo_changes: Stereochemistry changes of the first graph
-    :ivar g2_stereo_changes: Stereochemistry changes of the second graph
+    :ivar stereo: Comparison mode for fully mapped descriptors
     :ivar g1_bond_changes: Changed bonds of the first graph
     :ivar g2_bond_changes: Changed bonds of the second graph
     """
@@ -57,14 +62,12 @@ class _Parameters(NamedTuple):
     # degree: set of atomids
     g1_degree: Mapping[AtomId, int]
     g2_nodes_of_degree: Mapping[int, set[AtomId]]
-    # atomid: list of stereos containing the atom
-    g1_stereo: Mapping[AtomId, list[Stereo]]
-    g2_stereo: Mapping[AtomId, list[Stereo]]
-
-    g1_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
-    g2_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
+    g1_stereo: _StereoIndex
+    g2_stereo: _StereoIndex
+    stereo: _StereoMode
     g1_bond_changes: Mapping[Bond, Change]
     g2_bond_changes: Mapping[Bond, Change]
+    induced: bool
 
 
 class _State(NamedTuple):
@@ -155,117 +158,70 @@ def _bond_changes(graph: MolGraph) -> dict[Bond, Change]:
     }
 
 
-def _sanity_check_and_init(
-    g1: StereoMolGraph | MolGraph,
-    g2: StereoMolGraph | MolGraph,
-    atom_labels: None
-    | tuple[
-        Mapping[AtomId, np.int64],
-        Mapping[AtomId, np.int64],
-    ] = None,
-    stereo: bool = False,
-    stereo_change: bool = False,
-    subgraph: bool = False,
-    bond_change: bool = False,
-) -> None | tuple[_Parameters, _State]:
-    if stereo_change and not stereo:
-        raise ValueError("Stereo change is only available for stereo graphs.")
+def _index_stereo(graph: MolGraph, stereo_change: bool) -> _StereoIndex:
+    """Index static and stage-specific descriptors by their real atoms."""
+    from stereomolgraph.graphs import StereoCondensedReactionGraph, StereoMolGraph
 
-    g1_nbrhd = g1.neighbors
-    g2_nbrhd = g2.neighbors
+    if not isinstance(graph, StereoMolGraph):
+        raise TypeError("Stereo matching requires stereo graphs.")
 
-    if not subgraph:
-        if len(g1_nbrhd) != len(g2_nbrhd):
-            return None
+    index: _StereoIndex = {}
 
-        if sorted(len(n) for n in g1_nbrhd.values()) != sorted(
-            len(n) for n in g2_nbrhd.values()
-        ):
-            return None
+    def add(descriptor: Stereo, stage: Change | None = None) -> None:
+        for atom in descriptor.atoms:
+            if atom is None:
+                continue
+            if atom not in graph.atoms:
+                raise ValueError(f"Stereo descriptor references missing atom {atom}.")
+            index.setdefault(atom, []).append((stage, descriptor))
 
-    elif subgraph:
-        if len(g1_nbrhd) > len(g2_nbrhd):
-            ValueError("The second graph must be larger than the first one.")
-        elif len(g1_nbrhd) == len(g2_nbrhd):
-            raise ValueError(
-                "Both graphs have the same number of atoms. "
-                "Do not use subgraph isomorphism in this case."
-            )
-        elif Counter(len(nbr) for nbr in g1_nbrhd.values()) > Counter(
-            len(nbr) for nbr in g2_nbrhd.values()
-        ):
-            return None
+    for descriptor in graph.stereo.values():
+        add(descriptor)
+    if stereo_change:
+        if not isinstance(graph, StereoCondensedReactionGraph):
+            raise TypeError("Stereo changes require stereo reaction graphs.")
+        for changes in (graph.atom_stereo_changes, graph.bond_stereo_changes):
+            for stages in changes.values():
+                for stage, descriptor in stages.items():
+                    if descriptor is not None:
+                        add(descriptor, stage)
+    return index
+
+
+def _initialize(
+    g1: MolGraph,
+    g2: MolGraph,
+    atom_labels: _AtomLabels | None,
+    stereo: _StereoMode,
+    stereo_change: bool,
+    bond_change: bool,
+    *,
+    induced: bool = True,
+) -> tuple[_Parameters, _State] | None:
+    if stereo_change and stereo == "ignore":
+        raise ValueError("Stereo changes require stereo matching.")
 
     if atom_labels is None:
-        g1_labels = {a: h for a, h in zip(g1.atoms, label_hash(g1))}
-        g2_labels = {a: h for a, h in zip(g2.atoms, label_hash(g2))}
+        labels1, labels2 = label_hash(g1), label_hash(g2)
     else:
-        g1_labels, g2_labels = atom_labels
-
-    g1_labels_counter = Counter(g1_labels.values())
-    g2_labels_counter = Counter(g2_labels.values())
-
-    if not subgraph and g1_labels_counter != g2_labels_counter:
+        labels1, labels2 = atom_labels
+        if len(labels1) != len(g1) or len(labels2) != len(g2):
+            raise ValueError("atom_labels must contain one label for each atom.")
+    g1_labels = dict(zip(g1.atoms, labels1, strict=True))
+    g2_labels = dict(zip(g2.atoms, labels2, strict=True))
+    if not Counter(g1_labels.values()) <= Counter(g2_labels.values()):
         return None
 
-    elif subgraph and g1_labels_counter > g2_labels_counter:
+    g1_nbrhd, g2_nbrhd = g1.neighbors, g2.neighbors
+    g1_degree = {a: len(n) for a, n in g1_nbrhd.items()}
+    g2_degree = {a: len(n) for a, n in g2_nbrhd.items()}
+    # Equal-sized induced matches are bijections, even with directional stereo.
+    if (
+        induced
+        and len(g1) == len(g2)
+        and sorted(g1_degree.values()) != sorted(g2_degree.values())
+    ):
         return None
-
-    g1_stereo: defaultdict[AtomId, list[Stereo]] = defaultdict(list)
-    g2_stereo: defaultdict[AtomId, list[Stereo]] = defaultdict(list)
-
-    if stereo:
-        if TYPE_CHECKING:
-            assert isinstance(g1, StereoMolGraph)
-            assert isinstance(g2, StereoMolGraph)
-
-        for s in g1.stereo.values():
-            for atom in s.atoms:
-                g1_stereo[atom].append(s)
-
-        for s in g2.stereo.values():
-            for atom in s.atoms:
-                g2_stereo[atom].append(s)
-
-    g1_stereo_changes: defaultdict[AtomId, defaultdict[Change, list[Stereo]]] = (
-        defaultdict(lambda: defaultdict(list))
-    )
-
-    g2_stereo_changes: defaultdict[AtomId, defaultdict[Change, list[Stereo]]] = (
-        defaultdict(lambda: defaultdict(list))
-    )
-
-    if stereo_change:
-        if TYPE_CHECKING:
-            assert isinstance(g1, StereoCondensedReactionGraph)
-            assert isinstance(g2, StereoCondensedReactionGraph)
-
-        for _, stereo_change_dict in g1.atom_stereo_changes.items():
-            for stereo_change_enum, atom_stereo in stereo_change_dict.items():
-                if atom_stereo is not None:
-                    for atom in atom_stereo.atoms:
-                        g1_stereo_changes[atom][stereo_change_enum].append(atom_stereo)
-
-        for _, stereo_change_dict in g2.atom_stereo_changes.items():
-            for stereo_change_enum, atom_stereo in stereo_change_dict.items():
-                if atom_stereo is not None:
-                    for atom in atom_stereo.atoms:
-                        g2_stereo_changes[atom][stereo_change_enum].append(atom_stereo)
-
-        for _, stereo_change_dict in g1.bond_stereo_changes.items():
-            for stereo_change_enum, bond_stereo in stereo_change_dict.items():
-                if bond_stereo is not None:
-                    for atom in bond_stereo.atoms:
-                        g1_stereo_changes[atom][stereo_change_enum].append(bond_stereo)
-
-        for _, stereo_change_dict in g2.bond_stereo_changes.items():
-            for stereo_change_enum, bond_stereo in stereo_change_dict.items():
-                if bond_stereo is not None:
-                    for atom in bond_stereo.atoms:
-                        g2_stereo_changes[atom][stereo_change_enum].append(bond_stereo)
-
-    g1_degree = {a: len(n_set) for a, n_set in g1_nbrhd.items()}
-    g2_degree = {a: len(n_set) for a, n_set in g2_nbrhd.items()}
 
     params = _Parameters(
         g1_nbrhd,
@@ -276,39 +232,24 @@ def _sanity_check_and_init(
         _group_keys_by_value(g2_labels),
         g1_degree,
         _group_keys_by_value(g2_degree),
-        g1_stereo,
-        g2_stereo,
-        g1_stereo_changes,
-        g2_stereo_changes,
+        _index_stereo(g1, stereo_change) if stereo != "ignore" else {},
+        _index_stereo(g2, stereo_change) if stereo != "ignore" else {},
+        stereo,
         _bond_changes(g1) if bond_change else {},
         _bond_changes(g2) if bond_change else {},
+        induced,
     )
-
     state = _State({}, {}, set(), set(g1_nbrhd), set(), set(g2_nbrhd))
-
     return params, state
-
-
-def _wrap_all(
-    *funcs: Callable[[AtomId, AtomId, _State, _Parameters], bool],
-) -> Callable[[AtomId, AtomId, _State, _Parameters], bool]:
-    def wrapper(a: AtomId, b: AtomId, state: _State, params: _Parameters) -> bool:
-        return all(f(a, b, state, params) for f in funcs)
-
-    return wrapper
 
 
 def vf2pp_all_isomorphisms(
     g1: MolGraph,
     g2: MolGraph,
-    atom_labels: None
-    | tuple[
-        np.ndarray[tuple[int], np.dtype[np.int64]],
-        np.ndarray[tuple[int], np.dtype[np.int64]],
-    ] = None,
+    atom_labels: _AtomLabels | None = None,
     stereo: bool = False,
     stereo_change: bool = False,
-    subgraph: bool = False,
+    subgraph: bool | None = None,
     *,
     bond_change: bool = False,
 ) -> Iterator[dict[AtomId, AtomId]]:
@@ -319,64 +260,109 @@ def vf2pp_all_isomorphisms(
     :param atom_labels: Precomputed labels in each graph's atom order, replacing
                         the default atom types. Encode any extra atom properties
                         in the label hashes.
-    :param stereo: Whether to consider stereochemistry in the isomorphism
-    :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
-    :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
-                     (Currently only limited support and not well tested.)
+    :param stereo: Require exact equality of mapped stereodescriptors.
+    :param stereo_change: Compare stereo changes at each reaction stage.
+    :param subgraph: Deprecated. Use :func:`vf2pp_all_subgraph_matches` instead.
     :param bond_change: Require mapped bonds to agree on their reaction changes
                         independently of atom labels and stereo. Reaction graph
                         equality enables this automatically.
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
-    normalized_atom_labels = None
-    if atom_labels is not None:
-        labels1, labels2 = atom_labels
-        if len(labels1) != len(g1) or len(labels2) != len(g2):
-            raise ValueError("atom_labels must contain one label for each atom.")
-        normalized_atom_labels = (
-            dict(zip(g1.atoms, labels1, strict=True)),
-            dict(zip(g2.atoms, labels2, strict=True)),
+    if subgraph is not None:
+        warnings.warn(
+            "The subgraph argument is deprecated. Use vf2pp_all_subgraph_matches "
+            "for induced subgraphs.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if subgraph:
+            yield from vf2pp_all_subgraph_matches(
+                g1,
+                g2,
+                atom_labels,
+                stereo="includes" if stereo else "ignore",
+                stereo_change=stereo_change,
+                bond_change=bond_change,
+            )
+            return
+
+    if len(g1) != len(g2):
+        return
+    initial = _initialize(
+        g1, g2, atom_labels, "exact" if stereo else "ignore", stereo_change, bond_change
+    )
+    if initial is not None:
+        yield from _vf2pp_search(*initial, _find_candidates, _graph_feasibility)
+
+
+def vf2pp_all_subgraph_matches(
+    pattern: MolGraph,
+    target: MolGraph,
+    atom_labels: _AtomLabels | None = None,
+    *,
+    induced: bool = True,
+    stereo: _StereoMode = "ignore",
+    stereo_change: bool = False,
+    bond_change: bool = False,
+) -> Iterator[dict[AtomId, AtomId]]:
+    """Yield injective mappings from pattern to target preserving pattern bonds.
+
+    Both modes allow additional neighbors outside the match.
+
+    :param pattern: Graph whose atoms must all be mapped.
+    :param target: Graph to search.
+    :param atom_labels: Labels in pattern and target atom order, replacing atom types.
+    :param induced: Require non-bonds to be preserved too (default). Set to
+        False to allow additional bonds between mapped atoms.
+    :param stereo: ``"ignore"`` skips stereo. ``"exact"`` requires equality of all
+        fully mapped descriptors. ``"includes"`` applies each pattern descriptor's
+        ``includes()`` method and allows extra target descriptors.
+    :param stereo_change: Apply the stereo mode to changes at each reaction stage.
+    :param bond_change: Require equal reaction labels on mapped bonds.
+    """
+    if stereo not in ("ignore", "exact", "includes"):
+        raise ValueError("stereo must be 'ignore', 'exact' or 'includes'.")
+    if len(pattern) > len(target):
+        return
+    initial = _initialize(
+        pattern,
+        target,
+        atom_labels,
+        stereo,
+        stereo_change,
+        bond_change,
+        induced=induced,
+    )
+    if initial is not None:
+        yield from _vf2pp_search(
+            *initial, _find_subgraph_candidates, _subgraph_feasibility
         )
 
-    if params_state := _sanity_check_and_init(
-        g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph, bond_change
-    ):
-        params, state = params_state
-    else:
-        return  # if no isomorphisms return like an empty generator
 
-    # setup helper function based on input parameters
+def _vf2pp_search(
+    params: _Parameters,
+    state: _State,
+    find_candidates: Callable[[AtomId, _State, _Parameters], set[AtomId]],
+    feasibility: _Feasibility,
+) -> Iterator[dict[AtomId, AtomId]]:
+    """Backtrack over candidate mappings using the selected topology checks."""
+    if not params.g1_nbrhd:
+        yield {}
+        return
 
-    feasibility_funcs: list[Callable[[AtomId, AtomId, _State, _Parameters], bool]] = []
-    if bond_change:
-        feasibility_funcs.append(_bond_change_feasibility)
-    if subgraph:
-        feasibility_funcs.append(_subgraph_feasibility)
-        if stereo:
-            feasibility_funcs.append(_subgraph_stereo_feasibility)
-        if stereo_change:
-            feasibility_funcs.append(_subgraph_stereo_change_feasibility)
+    checks = [feasibility]
+    if params.g1_bond_changes or params.g2_bond_changes:
+        checks.append(_bond_change_feasibility)
+    if params.g1_stereo or params.g2_stereo:
+        checks.append(_stereo_feasibility)
 
-    else:
-        if not g1:
-            yield {}
-            return
-        feasibility_funcs.append(_graph_feasibility)
-        if stereo:
-            feasibility_funcs.append(_stereo_feasibility)
-        if stereo_change:
-            feasibility_funcs.append(_stereo_change_feasibility)
-
-    feasibility = _wrap_all(*feasibility_funcs)
     revert_state = _revert_state
     update_state = _update_state
-    find_candidates = _find_subgraph_candidates if subgraph else _find_candidates
-
     # to avoid overhead
     mapping = state.mapping
     inverted_mapping = state.inverted_mapping
-    termination_length = len(g1)
+    termination_length = len(params.g1_nbrhd)
 
     # Initialize the stack
     node_order: list[AtomId] = _matching_order(params)
@@ -408,7 +394,7 @@ def vf2pp_all_isomorphisms(
         mapping[matching_atom] = candidate
         inverted_mapping[candidate] = matching_atom
 
-        if feasibility(matching_atom, candidate, state, params):
+        if all(check(matching_atom, candidate, state, params) for check in checks):
             if len(mapping) == termination_length:
                 yield mapping.copy()
                 mapping.pop(matching_atom)
@@ -422,7 +408,7 @@ def vf2pp_all_isomorphisms(
             stack.append((matching_atom, candidates))
             matching_atom_index += 1
 
-        else:  # if not feaseble
+        else:
             mapping.pop(matching_atom)
             inverted_mapping.pop(candidate)
 
@@ -483,88 +469,69 @@ def _subgraph_feasibility(
     u: AtomId, v: AtomId, state: _State, params: _Parameters
 ) -> bool:
     g1_nbrhd, g2_nbrhd, g1_labels, g2_labels, *_ = params
-    _, _, frontier1, external1, frontier2, external2 = state
+    mapping, inverted_mapping, frontier1, external1, frontier2, external2 = state
 
-    counter1 = Counter(g1_labels[n] for n in g1_nbrhd[u] if n in frontier1)
-    counter2 = Counter(g2_labels[n] for n in g2_nbrhd[v] if n in frontier2)
-    if counter1 > counter2:
+    required, available = g1_nbrhd[u], g2_nbrhd[v]
+    if len(required) > len(available):
         return False
 
-    counter1 = Counter(g1_labels[n] for n in g1_nbrhd[u] if n in external1)
-    counter2 = Counter(g2_labels[n] for n in g2_nbrhd[v] if n in external2)
-    return counter1 <= counter2
+    if params.induced:
+        # Only atoms outside the image can account for extra target neighbors.
+        if len(available) - len(required) > len(g2_nbrhd) - len(g1_nbrhd):
+            return False
+        if {mapping[n] for n in required if n in mapping} != {
+            n for n in available if n in inverted_mapping
+        }:
+            return False
+    elif u in required and v not in available:
+        # Candidate selection already checks bonds to previously mapped atoms.
+        return False
+
+    # Frontier neighbors must map to frontier neighbors in both modes.
+    needed = Counter(g1_labels[n] for n in required if n in frontier1)
+    offered = Counter(g2_labels[n] for n in available if n in frontier2)
+    if not needed <= offered:
+        return False
+
+    # Extra edges can put an external pattern neighbor on the target frontier.
+    # In that case compare total demand with all available neighbors.
+    if params.induced:
+        return Counter(g1_labels[n] for n in required if n in external1) <= Counter(
+            g2_labels[n] for n in available if n in external2
+        )
+    needed.update(g1_labels[n] for n in required if n in external1)
+    offered.update(g2_labels[n] for n in available if n in external2)
+    return needed <= offered
 
 
 def _stereo_feasibility(
     u: AtomId, v: AtomId, state: _State, params: _Parameters
 ) -> bool:
-    s1 = [
-        stereo.__class__(
-            atoms=tuple(
-                [state.mapping[a] if a is not None else None for a in stereo.atoms]
-            ),
-            parity=stereo.parity,
-        )
-        for stereo in params.g1_stereo[u]
-        if all([a in state.mapping or a is None for a in stereo.atoms])
-    ]
-
-    s2 = [
-        stereo
-        for stereo in params.g2_stereo[v]
-        if all([a in state.inverted_mapping or a is None for a in stereo.atoms])
-    ]
-
-    if len(s2) != len(s1):
-        return False
-
-    if all(s in s2 for s in s1):
-        return True
-    return False
-
-
-def _subgraph_stereo_feasibility(
-    u: AtomId, v: AtomId, state: _State, params: _Parameters
-) -> bool: ...  # TODO
-
-
-def _stereo_change_feasibility(
-    u: AtomId, v: AtomId, state: _State, params: _Parameters
-) -> bool:
-    s1 = {
+    # Check each descriptor when its last real atom enters the mapping.
+    required = [
         (
-            stereo_change,
-            stereo.__class__(
-                atoms=tuple(
-                    [state.mapping[a] if a is not None else None for a in stereo.atoms]
-                ),
-                parity=stereo.parity,
+            stage,
+            type(s)(
+                tuple(state.mapping[a] if a is not None else None for a in s.atoms),
+                s.parity,
             ),
         )
-        for stereo_change, stereo_list in params.g1_stereo_changes[u].items()
-        for stereo in stereo_list
-        if stereo is not None  # type: ignore
-        and all([a in state.mapping or a is None for a in stereo.atoms])
-    }
-
-    s2 = {
-        (stereo_change, stereo)
-        for stereo_change, stereo_list in params.g2_stereo_changes[v].items()
-        for stereo in stereo_list
-        if stereo is not None  # type: ignore
-        and all([a in state.inverted_mapping or a is None for a in stereo.atoms])
-    }
-
-    if s1 == s2:
-        return True
-    return False
-
-
-def _subgraph_stereo_change_feasibility(
-    u: AtomId, v: AtomId, state: _State, params: _Parameters
-) -> bool:
-    ...
-    # TODO: Implement subgraph stereo change feasibility check
+        for stage, s in params.g1_stereo.get(u, ())
+        if all(a is None or a in state.mapping for a in s.atoms)
+    ]
+    candidates = [
+        (stage, s)
+        for stage, s in params.g2_stereo.get(v, ())
+        if all(a is None or a in state.inverted_mapping for a in s.atoms)
+    ]
+    if params.stereo == "includes":
+        return all(
+            any(stage == other_stage and s.includes(t) for other_stage, t in candidates)
+            for stage, s in required
+        )
+    return len(required) == len(candidates) and all(
+        item in candidates for item in required
+    )
 
 
 def _matching_order(params: _Parameters) -> list[AtomId]:
@@ -616,78 +583,28 @@ def _matching_order(params: _Parameters) -> list[AtomId]:
 
 
 def _find_candidates(u: AtomId, state: _State, params: _Parameters) -> set[AtomId]:
-    (
-        g1_nbrhd,
-        g2_nbrhd,
-        g1_labels,
-        _,
-        _,
-        nodes_of_g2Labels,
-        g1_deg,
-        g2_a_of_deg,
-        *_,
-    ) = params
-    mapping, inverted_mapping, *_, external2 = state
-
-    covered_nbrs = [nbr for nbr in g1_nbrhd[u] if nbr in mapping]
-
-    if not covered_nbrs:
-        candidates = set(nodes_of_g2Labels[g1_labels[u]])
-        candidates.intersection_update(external2, g2_a_of_deg[g1_deg[u]])
-        candidates.difference_update(inverted_mapping)
-
-        return candidates
-
-    nbr1 = covered_nbrs[0]
-    candidates = set(g2_nbrhd[mapping[nbr1]])
-
-    for nbr1 in covered_nbrs[1:]:
-        candidates.intersection_update(g2_nbrhd[mapping[nbr1]])
-
-    candidates.difference_update(inverted_mapping)
-    candidates.intersection_update(
-        nodes_of_g2Labels[g1_labels[u]], g2_a_of_deg[g1_deg[u]]
-    )
+    candidates = _find_subgraph_candidates(u, state, params)
+    candidates.intersection_update(params.g2_nodes_of_degree[params.g1_degree[u]])
     return candidates
 
 
 def _find_subgraph_candidates(
     u: AtomId, state: _State, params: _Parameters
 ) -> set[AtomId]:
-    (
-        g1_nbrhd,
-        g2_nbrhd,
-        g1_labels,
-        _,
-        _,
-        nodes_of_g2Labels,
-        *_,
-    ) = params
-    mapping, inverted_mapping, *_, external2 = state
+    """Find unused atoms with matching labels and all required mapped neighbors."""
+    same_label = params.nodes_of_g2Labels[params.g1_labels[u]]
+    mapped = [state.mapping[n] for n in params.g1_nbrhd[u] if n in state.mapping]
+    if not mapped:
+        # Only induced matches forbid edges to earlier components.
+        if params.induced:
+            return same_label & state.external2
+        return same_label.difference(state.inverted_mapping)
 
-    covered_nbrs = [nbr for nbr in g1_nbrhd[u] if nbr in mapping]
-
-    if not covered_nbrs:
-        candidates = set(nodes_of_g2Labels[g1_labels[u]])
-        candidates.intersection_update(external2)
-        candidates.difference_update(inverted_mapping)
-        # candidates.intersection_update(g2_a_of_deg[degree] for degree
-        #                               in g2_a_of_deg if degree < g1_deg[u])
-        return candidates
-
-    nbr1 = covered_nbrs[0]
-    common_nodes = set(g2_nbrhd[mapping[nbr1]])
-
-    for nbr1 in covered_nbrs[1:]:
-        common_nodes.intersection_update(g2_nbrhd[mapping[nbr1]])
-
-    common_nodes.difference_update(inverted_mapping)
-    common_nodes.intersection_update(nodes_of_g2Labels[g1_labels[u]])
-
-    # common_nodes.intersection_update(g2_a_of_deg[degree] for degree
-    #                                 in g2_a_of_deg if degree < g1_deg[u])
-
-    return common_nodes
+    candidates = same_label.intersection(params.g2_nbrhd[mapped[0]])
+    for neighbor in mapped[1:]:
+        candidates.intersection_update(params.g2_nbrhd[neighbor])
+    candidates.difference_update(state.inverted_mapping)
+    return candidates
 
 
 def _update_state(
