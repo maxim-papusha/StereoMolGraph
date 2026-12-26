@@ -6,6 +6,7 @@
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
+- Preserve neighbors and stereo changes when relabeling atoms. Reject duplicate target IDs (#96).
 - added GeometryProtocol definition as a potential external interface.
 - added Symmetry numbers of graphs
 - Fix a circular stereo hash collision that could make graph equality raise for

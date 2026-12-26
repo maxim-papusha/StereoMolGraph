@@ -168,6 +168,20 @@ class TestMolGraph:
         assert all(atom in new_graph.atoms for atom in mapping.values())
         assert all(atom not in new_graph.atoms for atom in mapping.keys())
 
+    @pytest.mark.parametrize("copy", [True, False])
+    def test_relabel_rejects_duplicate_ids(self, mol_graph, copy):
+        with pytest.raises(ValueError, match="merge atoms"):
+            mol_graph.relabel_atoms({0: 1}, copy=copy)
+        assert set(mol_graph.atoms) == {0, 1, 2}
+        assert mol_graph.bonded_to(0) == {1}
+
+    def test_relabel_reuses_removed_id(self, mol_graph):
+        mol_graph.add_bond(1, 2)
+        mol_graph.remove_atom(2)
+        graph = mol_graph.relabel_atoms({0: 2})
+        assert graph.bonded_to(2) == {1}
+        assert graph.bonded_to(1) == {2}
+
     def test_connected_components(self, mol_graph):
         assert [i for i in mol_graph.connected_components()] == [{0, 1}, {2}]
 

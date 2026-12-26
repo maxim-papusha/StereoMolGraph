@@ -525,17 +525,21 @@ class MolGraph:
     def relabel_atoms(self, mapping: dict[int, int], copy: bool = True) -> Self:
         """Changes the atom labels according to mapping.
 
-        :param mapping: dict used for map old atom labels to new atom labels
-        :param copy: defines if the relabeling is done inplace or a new object
-                     should be created
-        :return: this object (self) or a new instance of self.__class__
+        :param mapping: Old to new atom IDs. Unlisted atoms keep their IDs.
+        :param copy: Return a copy or relabel in place.
+        :raises ValueError: If two atoms would have the same ID.
+        :return: The relabeled graph.
         """
         atom_attrs = {
             mapping.get(atom, atom): attrs for atom, attrs in self._atom_attrs.items()
         }
+        if len(atom_attrs) != len(self):
+            raise ValueError("Relabeling would merge atoms.")
         neighbors = {
-            mapping.get(atom, atom): {mapping.get(n, n) for n in neighbors}
-            for atom, neighbors in self._neighbors.items()
+            mapping.get(atom, atom): {
+                mapping.get(n, n) for n in self._neighbors.get(atom, ())
+            }
+            for atom in self.atoms
         }
 
         bond_attrs = {
