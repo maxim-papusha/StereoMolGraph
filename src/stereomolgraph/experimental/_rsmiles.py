@@ -1,10 +1,8 @@
-# pyright: standard
-# typing with rdkit is not fully supported
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-import rdkit.Chem as Chem
+from rdkit import Chem
 from rdkit.Chem import rdChemReactions
 
 from stereomolgraph import (
@@ -15,205 +13,94 @@ from stereomolgraph import (
 )
 from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph, mol_graph_from_rdmol
 
-# ---------------------------------------------------------------------------
-# Reaction SMILES → StereoCondensedReactionGraph
-# ---------------------------------------------------------------------------
+
+def _parse_reaction(
+    rsmiles: str, sanitize: bool
+) -> tuple[tuple[Chem.Mol, ...], tuple[Chem.Mol, ...]]:
+    # Use RDKit's SMILES mode and sanitize individual molecules. SanitizeRxn
+    # can merge explicit hydrogens into their neighbors and lose their maps.
+    reaction = rdChemReactions.ReactionFromSmarts(rsmiles, useSmiles=True)
+    if reaction is None:
+        raise ValueError("Invalid reaction SMILES")
+    reactants = tuple(reaction.GetReactants())
+    products = tuple(reaction.GetProducts())
+    if not reactants or not products:
+        raise ValueError("Reaction SMILES must contain both reactants and products")
+
+    def mapped_atoms(mols: tuple[Chem.Mol, ...]) -> dict[int, int]:
+        elements = {}
+        for mol in mols:
+            if sanitize:
+                Chem.SanitizeMol(mol)
+            else:
+                mol.UpdatePropertyCache(strict=False)
+                Chem.GetSymmSSSR(mol)
+            Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+            for atom in mol.GetAtoms():
+                if atom.GetTotalNumHs():
+                    raise ValueError(
+                        "Hydrogens must be explicit, separately mapped atoms"
+                    )
+                number = atom.GetAtomMapNum()
+                if not number:
+                    raise ValueError("Every atom must have a non-zero atom map number")
+                if number in elements:
+                    raise ValueError(f"Duplicate atom map number {number}")
+                elements[number] = atom.GetAtomicNum()
+        return elements
+
+    if mapped_atoms(reactants) != mapped_atoms(products):
+        raise ValueError("Atom maps and elements must match on both sides")
+    return reactants, products
+
+
+def crg_from_rsmiles(rsmiles: str, *, sanitize: bool = True) -> CondensedReactionGraph:
+    """Build a condensed reaction graph from atom-mapped reaction SMILES.
+
+    Each atom, including each hydrogen, must have its own non-zero map
+    number. The same numbers must identify the same elements on both sides.
+    Map numbers become graph atom IDs. Agents in the middle field are ignored.
+
+    :param rsmiles: Reaction SMILES, e.g. ``[H:1][Cl:2]>>[H+:1].[Cl-:2]``.
+    :param sanitize: Sanitize reactant and product molecules with RDKit.
+    :raises ValueError: If the reaction or its atom mapping is invalid.
+    """
+    reactants, products = _parse_reaction(rsmiles, sanitize)
+
+    def convert(mols: tuple[Chem.Mol, ...]) -> MolGraph:
+        return MolGraph.compose(
+            mol_graph_from_rdmol(MolGraph, mol, use_atom_map_number=True)
+            for mol in mols
+        )
+
+    return CondensedReactionGraph.from_graphs(convert(reactants), convert(products))
 
 
 @dataclass
-class RSMILES2StereoCondensedReactionGraph(RDMol2StereoMolGraph):
-    """Convert a reaction SMILES string to a
-    :class:`StereoCondensedReactionGraph`.
+class RSMILES2StereoCondensedReactionGraph:
+    """Reusable converter for :func:`scrg_from_rsmiles` with fixed options."""
 
-    **Requirements for the input reaction SMILES:**
-
-    * All hydrogens must be **explicit** (no implicit hydrogens).
-    * Every atom, **including every hydrogen**, must carry a non-zero atom
-      map number.
-
-    Inherits all stereochemistry-related configuration from
-    :class:`RDMol2StereoMolGraph`.  By default ``use_atom_map_number`` is
-    ``True`` because atom-mapped SMILES are the expected input.
-
-    :param sanitize: If ``True``, sanitize the parsed molecules.
-    """
-
-    use_atom_map_number: bool = True
     sanitize: bool = True
+    stereo_complete: bool = False
+    lone_pair_stereo: bool = True
+    resonance: bool = True
 
     def __call__(self, rsmiles: str) -> StereoCondensedReactionGraph:
-        """Convert *rsmiles* to a :class:`StereoCondensedReactionGraph`.
-
-        :param rsmiles: Reaction SMILES string (``reactants>>products``)
-            with explicit hydrogens and atom mapping on every atom.
-        :return: A stereo condensed reaction graph.
-        :raises ValueError: If any hydrogen is implicit, any atom lacks
-            an atom map number, or the reactant and product atom sets do
-            not match.
-        """
-        rdrxn = rdChemReactions.ReactionFromSmarts(rsmiles)
-        if self.sanitize:
-            rdChemReactions.SanitizeRxn(rdrxn)
-
-        reactant_mols = list(rdrxn.GetReactants())
-        product_mols = list(rdrxn.GetProducts())
-
-        if not reactant_mols or not product_mols:
-            raise ValueError(
-                "Reaction SMILES must have at least one reactant and one product"
-            )
-
-        _validate_explicit_hydrogens(reactant_mols, product_mols)
-        _enforce_atom_maps_for_reaction(reactant_mols, product_mols)
-
-        # Convert each molecule using the parent's stereo-enabled __call__.
-        # We call the unbound method explicitly so that self.__call__
-        # (which now expects str) is not dispatched.
-        _parent_call = RDMol2StereoMolGraph.__call__
-        reactant_graphs = tuple(_parent_call(self, mol) for mol in reactant_mols)
-        product_graphs = tuple(_parent_call(self, mol) for mol in product_mols)
-
-        reactant_graph = (
-            reactant_graphs[0]
-            if len(reactant_graphs) == 1
-            else StereoMolGraph.compose(reactant_graphs)
-        )
-        product_graph = (
-            product_graphs[0]
-            if len(product_graphs) == 1
-            else StereoMolGraph.compose(product_graphs)
+        """Convert one atom-mapped reaction SMILES to a stereo reaction graph."""
+        reactants, products = _parse_reaction(rsmiles, self.sanitize)
+        converter = RDMol2StereoMolGraph(
+            use_atom_map_number=True,
+            stereo_complete=self.stereo_complete,
+            lone_pair_stereo=self.lone_pair_stereo,
+            resonance=self.resonance,
         )
 
-        _validate_balanced_atom_sets(reactant_graph, product_graph, rsmiles)
+        def convert(mols: tuple[Chem.Mol, ...]) -> StereoMolGraph:
+            return StereoMolGraph.compose([converter(mol) for mol in mols])
 
         return StereoCondensedReactionGraph.from_graphs(
-            reactant_graph=reactant_graph,
-            product_graph=product_graph,
+            convert(reactants), convert(products)
         )
-
-
-# ---------------------------------------------------------------------------
-# Validation helpers
-# ---------------------------------------------------------------------------
-
-
-def _validate_explicit_hydrogens(
-    reactants: list[Chem.Mol],
-    products: list[Chem.Mol],
-) -> None:
-    """Raise :exc:`ValueError` if any molecule contains implicit hydrogens."""
-    for mol in reactants + products:
-        for atom in mol.GetAtoms():
-            if atom.GetNumImplicitHs() > 0:
-                raise ValueError(
-                    "All hydrogens must be explicit in the reaction SMILES. "
-                    "Found implicit hydrogens on atom "
-                    f"{atom.GetSymbol()}{atom.GetIdx()}"
-                    + (f" (map {atom.GetAtomMapNum()})" if atom.GetAtomMapNum() else "")
-                    + "."
-                )
-
-
-def _enforce_atom_maps_for_reaction(
-    reactants: list[Chem.Mol],
-    products: list[Chem.Mol],
-) -> None:
-    """Raise :exc:`ValueError` if any atom (including hydrogen) in the
-    reactant or product molecules lacks a non-zero atom map number."""
-    for side, mols in [("reactant", reactants), ("product", products)]:
-        for mol in mols:
-            for atom in mol.GetAtoms():
-                if atom.GetAtomMapNum() == 0:
-                    raise ValueError(
-                        f"Every atom must have a non-zero atom map number. "
-                        f"Missing on {side} atom "
-                        f"{atom.GetSymbol()}{atom.GetIdx()}."
-                    )
-
-
-def _validate_balanced_atom_sets(
-    reactant_graph: MolGraph,
-    product_graph: MolGraph,
-    rsmiles: str,
-) -> None:
-    """Check that reactant and product graphs have identical
-    ``(atom_id, element)`` sets.  Raise a helpful :exc:`ValueError`
-    if they differ (e.g. unbalanced explicit hydrogens)."""
-    r_set = set(zip(reactant_graph.atoms, reactant_graph.atom_types))
-    p_set = set(zip(product_graph.atoms, product_graph.atom_types))
-    if r_set == p_set:
-        return
-    only_r = r_set - p_set
-    only_p = p_set - r_set
-    msg = (
-        f"Reactant and product atom sets do not match.\n"
-        f"  Only in reactants: {sorted(only_r)}\n"
-        f"  Only in products:  {sorted(only_p)}\n"
-        "Ensure every atom on the reactant side has a "
-        "corresponding atom (same map number and element) "
-        "on the product side."
-    )
-    raise ValueError(msg)
-
-
-def crg_from_rsmiles(
-    rsmiles: str,
-    *,
-    sanitize: bool = True,
-) -> CondensedReactionGraph:
-    """Create a :class:`CondensedReactionGraph` from a reaction SMILES string.
-
-    **Requirements for the input reaction SMILES:**
-
-    * All hydrogens must be **explicit** (no implicit hydrogens).
-    * Every atom, **including every hydrogen**, must carry a non-zero atom
-      map number.
-
-    :param rsmiles: Reaction SMILES string (``reactants>>products``).
-    :param sanitize: If ``True``, sanitize the parsed molecules.
-    :return: A :class:`CondensedReactionGraph` representing the reaction.
-    """
-    rdrxn = rdChemReactions.ReactionFromSmarts(rsmiles)
-    if sanitize:
-        rdChemReactions.SanitizeRxn(rdrxn)
-
-    reactant_mols = list(rdrxn.GetReactants())
-    product_mols = list(rdrxn.GetProducts())
-
-    if not reactant_mols or not product_mols:
-        raise ValueError(
-            "Reaction SMILES must have at least one reactant and one product"
-        )
-
-    _validate_explicit_hydrogens(reactant_mols, product_mols)
-    _enforce_atom_maps_for_reaction(reactant_mols, product_mols)
-
-    reactant_graphs = tuple(
-        mol_graph_from_rdmol(MolGraph, mol, use_atom_map_number=True)
-        for mol in reactant_mols
-    )
-    product_graphs = tuple(
-        mol_graph_from_rdmol(MolGraph, mol, use_atom_map_number=True)
-        for mol in product_mols
-    )
-
-    reactant_graph = (
-        reactant_graphs[0]
-        if len(reactant_graphs) == 1
-        else MolGraph.compose(reactant_graphs)
-    )
-    product_graph = (
-        product_graphs[0]
-        if len(product_graphs) == 1
-        else MolGraph.compose(product_graphs)
-    )
-
-    _validate_balanced_atom_sets(reactant_graph, product_graph, rsmiles)
-
-    return CondensedReactionGraph.from_graphs(
-        reactant_graph=reactant_graph,
-        product_graph=product_graph,
-    )
 
 
 def scrg_from_rsmiles(
@@ -224,27 +111,17 @@ def scrg_from_rsmiles(
     lone_pair_stereo: bool = True,
     resonance: bool = True,
 ) -> StereoCondensedReactionGraph:
-    """Create a :class:`StereoCondensedReactionGraph` from a reaction SMILES
-    string.
+    """Build a stereo condensed reaction graph from atom-mapped reaction SMILES.
 
-    **Requirements for the input reaction SMILES:**
+    The same mapping and explicit hydrogen requirements as
+    :func:`crg_from_rsmiles` apply. Stereo options are passed to
+    :class:`stereomolgraph.rdmol2graph.RDMol2StereoMolGraph`.
 
-    * All hydrogens must be **explicit** (no implicit hydrogens).
-    * Every atom, **including every hydrogen**, must carry a non-zero atom
-      map number.
-
-    All stereochemistry-related parameters are forwarded to
-    :class:`RDMol2StereoMolGraph`.
-
-    :param rsmiles: Reaction SMILES string (``reactants>>products``).
-    :param sanitize: If ``True``, sanitize the parsed molecules.
-    :param stereo_complete: If ``True``, attempt to infer complete stereo
-        parities when possible.
-    :param lone_pair_stereo: Include stereochemistry that depends on lone
-        pairs (if present).
-    :param resonance: Enumerate resonance structures and merge bond stereo
-        information from them.
-    :return: A :class:`StereoCondensedReactionGraph` representing the reaction.
+    :param rsmiles: Reaction SMILES (``reactants>>products``).
+    :param sanitize: Sanitize reactant and product molecules with RDKit.
+    :param stereo_complete: Assign default parities to unspecified stereocenters.
+    :param lone_pair_stereo: Include stereochemistry involving lone pairs.
+    :param resonance: Include bond stereo from resonance structures.
     """
     return RSMILES2StereoCondensedReactionGraph(
         sanitize=sanitize,

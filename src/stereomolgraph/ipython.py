@@ -3,8 +3,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-import rdkit.Chem.rdDepictor as rdDepictor
-from rdkit import Chem
+from rdkit import Chem  # type: ignore
 from rdkit.Chem import Draw  # type: ignore
 
 from stereomolgraph import (
@@ -22,7 +21,7 @@ from stereomolgraph.graph2rdmol import (
 )
 from stereomolgraph.graphs.mg import AtomId
 from stereomolgraph.graphs.scrg import Change
-from stereomolgraph.stereodescriptors import PlanarBond, Tetrahedral
+from stereomolgraph.stereodescriptors import PlanarBond
 
 
 def default_repr_svg(self: MolGraph) -> str:
@@ -125,30 +124,15 @@ class View2D(NamedTuple):
         if not self.show_h:
             mol = Chem.RemoveHs(mol, implicitOnly=False, sanitize=False)
 
-        rdDepictor.Compute2DCoords(
-            mol,
+        Chem.rdDepictor.Compute2DCoords(
+            mol,  # type: ignore
             clearConfs=True,
             sampleSeed=42,
             nSample=100,
             permuteDeg4Nodes=True,
             useRingTemplates=True,
         )
-        rdDepictor.StraightenDepiction(mol)
-
-        if isinstance(graph, StereoMolGraph) and not self.generate_bond_orders:
-            # RDKit only wedges tetrahedral stereo on single bonds; the
-            # default no-bond-order path leaves them as UNSPECIFIED.
-            for atom_stereo in graph.atom_stereo.values():
-                if (
-                    not isinstance(atom_stereo, Tetrahedral)
-                    or atom_stereo.parity is None
-                ):
-                    continue
-
-                atom_idx = map_num_idx_dict[atom_stereo.atoms[0]]
-                for bond in mol.GetAtomWithIdx(atom_idx).GetBonds():
-                    if bond.GetBondType() == Chem.BondType.UNSPECIFIED:
-                        bond.SetBondType(Chem.BondType.SINGLE)
+        Chem.rdDepictor.StraightenDepiction(mol)  # type: ignore
 
         if isinstance(graph, StereoMolGraph) and not self.generate_bond_orders:
             for db in graph.bond_stereo.values():
