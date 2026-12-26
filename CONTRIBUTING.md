@@ -16,6 +16,33 @@ Start from the intended base branch so that a pull request contains only the
 changes needed for its purpose. If a fix already exists on another branch,
 check whether it is present in `dev` and port only the relevant commits.
 
+### Pull request dependencies
+
+Declare the PRs that must merge first on a separate line in the PR description.
+For example, the following declaration waits for both #60 and #61. The short
+graph label is optional. Use `<!-- dependencies: -->` for an independent PR.
+
+```markdown
+<!-- graph-label: Circular fingerprints -->
+<!-- dependencies: 60, 61 -->
+```
+
+Keep both lines outside the generated `dependency-status` block. The
+[dependency graph](https://github.com/maxim-papusha/StereoMolGraph/issues/90)
+shows the repository-wide order. Each arrow runs from a prerequisite to a
+dependent PR. On an existing PR, edit the declaration to change that order.
+
+Once deployed on `dev`, **Pull request dependencies** refreshes descriptions
+and the tracking issue on PR changes, on a daily schedule and on manual runs.
+It posts a **PR dependencies** status to each open PR's head commit. Open or
+draft prerequisites keep it pending. Missing PRs, cycles, invalid declarations
+and dependencies closed without merging fail it. Fix the declaration or reopen
+the prerequisite. A merged dependency stays in the table for context.
+
+The status is advisory unless a branch rule requires it. Review the declaration
+itself, since PR authors can edit it. Check the target branch, CI and review
+before merging. The workflow never changes branches or merges PRs.
+
 ## Set up a development environment
 
 The package requires Python 3.10 or later. CI currently tests Python 3.10–3.13
