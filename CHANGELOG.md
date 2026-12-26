@@ -16,6 +16,7 @@
 ### Fixed
 
 - Retain complete atom and bond stereo changes when extracting reaction subgraphs.
+- Read older experimental JSON files that use `NonRotatableBond` for `RigidBond33`.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 - Preserve bond and stereo changes in reaction graph equality and symmetry (#66).
