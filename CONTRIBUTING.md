@@ -37,8 +37,10 @@ titles and outstanding prerequisites in merge order.
 The workflow never edits PR or issue descriptions.
 Edit the declaration in the PR description to change the merge order.
 
-The workflow refreshes on PR changes, daily and on manual runs. It updates
-the same comment when the graph changes and recreates it if deleted.
+PR events signal a refresh on the default branch. The workflow also runs
+daily and on demand, so PRs with merge conflicts or older base branches
+can catch up if GitHub skips the event. It updates the same comment when
+the graph changes and recreates it if deleted.
 The **PR dependencies** commit status stays pending while a prerequisite
 is open or in draft. A missing PR, cycle, invalid declaration or prerequisite
 closed without merging fails the status. The bot comment explains the error.
