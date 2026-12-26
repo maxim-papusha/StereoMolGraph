@@ -31,12 +31,16 @@ def test_tetrahedral_inversion():
     assert change[Change.FORMED] == Tetrahedral((1, 7, 2, 3, 4), 1)
 
 
-@pytest.mark.parametrize("sanitize", [True, False])
-def test_double_bond_isomerization(sanitize):
+def test_unspecified_tetrahedral_stereo():
+    side = "[H:7][C:1]([F:2])([Cl:3])[Br:4]"
+    graph = scrg_from_rsmiles(f"{side}>>{side}")
+    assert graph.atom_stereo[1].parity is None
+
+
+def test_double_bond_isomerization():
     graph = scrg_from_rsmiles(
         r"[F:1]/[C:2]([H:5])=[C:3]([H:6])/[Cl:4]>>"
-        r"[F:1]/[C:2]([H:5])=[C:3]([H:6])\[Cl:4]",
-        sanitize=sanitize,
+        r"[F:1]/[C:2]([H:5])=[C:3]([H:6])\[Cl:4]"
     )
     change = graph.get_bond_stereo_change((2, 3))
     assert change[Change.BROKEN] != change[Change.FORMED]
