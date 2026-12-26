@@ -17,7 +17,6 @@ from typing_extensions import Self
 
 from stereomolgraph.algorithms.circular import (
     color_refine_mg,
-    label_hash,
     numpy_int_multiset_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
@@ -54,6 +53,10 @@ class MolGraph:
     _hash_cache: int | None
     _color_cache: np.ndarray | None
 
+    _match_stereo = False
+    _match_stereo_change = False
+    _match_bond_change = False
+
     def __init__(self, mol_graph: Optional[MolGraph] = None, frozen: bool = False):
 
         self._hash_cache = None
@@ -68,11 +71,9 @@ class MolGraph:
             self._bond_attrs = defaultdict(dict)
         self._frozen = frozen
 
-
     def _compute_colors(self) -> np.ndarray:
         """Compute the color refinement array. Override in subclasses."""
-        labels = label_hash(self, atom_labels=("atom_type",))
-        return color_refine_mg(self, atom_labels=labels)
+        return color_refine_mg(self)
 
     def _get_colors(self) -> np.ndarray:
         """Return color array, using cache for frozen graphs."""
@@ -102,20 +103,21 @@ class MolGraph:
         return self._hash_cache
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, self.__class__):
+        if type(other) is not type(self):
             return NotImplemented
-
-        o_color_array = other._get_colors()
-        s_color_array = self._get_colors()
+        if len(self) != len(other):
+            return False
+        if not self:
+            return True
 
         return any(
             vf2pp_all_isomorphisms(
                 self,
                 other,
-                atom_labels=(s_color_array, o_color_array),
-                stereo=False,
-                stereo_change=False,
-                subgraph=False,
+                atom_labels=(self._get_colors(), other._get_colors()),
+                stereo=self._match_stereo,
+                stereo_change=self._match_stereo_change,
+                bond_change=self._match_bond_change,
             )
         )
 

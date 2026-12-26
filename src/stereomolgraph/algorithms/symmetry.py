@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from typing import TypeVar
 
 from stereomolgraph import AtomId, Bond, StereoMolGraph
@@ -66,12 +66,25 @@ def get_automorphism_classes(
     return {item: set(classes[find(item)]) for item in items}
 
 
+def _automorphisms(
+    graph: StereoMolGraph, atom_labels=None
+) -> Iterator[dict[AtomId, AtomId]]:
+    return vf2pp_all_isomorphisms(
+        graph,
+        graph,
+        atom_labels=(atom_labels, atom_labels) if atom_labels is not None else None,
+        stereo=True,
+        stereo_change=graph._match_stereo_change,
+        bond_change=graph._match_bond_change,
+    )
+
+
 def atom_automorphism_classes(
     smg: StereoMolGraph,
     mappings: Iterable[Mapping[AtomId, AtomId]] | None = None,
 ) -> dict[AtomId, set[AtomId]]:
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        mappings = _automorphisms(smg)
 
     return get_automorphism_classes(
         smg.atoms,
@@ -89,7 +102,7 @@ def bond_automorphism_classes(
     and therefore can have a internal rotation.
     """
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(smg, smg, stereo=True)
+        mappings = _automorphisms(smg)
 
     classes = get_automorphism_classes(
         {bond for bond in smg.bonds},
@@ -109,9 +122,7 @@ def symmetry_number(graph: StereoMolGraph, atom_labels=None) -> int:
     if atom_labels is None:
         atom_labels = color_refine_smg(graph, atom_labels=atom_labels)
 
-    mappings = vf2pp_all_isomorphisms(
-        graph, graph, stereo=True, atom_labels=(atom_labels, atom_labels)
-    )
+    mappings = _automorphisms(graph, atom_labels)
     # most efficient way to get the len of a generator
     return deque(enumerate(mappings, 1), maxlen=1)[0][0]
 
@@ -125,7 +136,7 @@ def bond_symmetry_number(
         raise ValueError("Bond has to be part of the graph")
 
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(graph, graph, stereo=True)
+        mappings = _automorphisms(graph)
 
     a1, a2 = bond
 
@@ -182,7 +193,7 @@ def external_symmetry_number(
         raise ValueError("Stereodescriptor parity has to be assigned")
 
     if mappings is None:
-        mappings = vf2pp_all_isomorphisms(g1=graph, g2=graph, stereo=True)
+        mappings = _automorphisms(graph)
     mappings: tuple[dict[int | None, int | None], ...] = tuple(mappings)
     for mapping in mappings:
         mapping[None] = None

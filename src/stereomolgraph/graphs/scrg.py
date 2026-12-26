@@ -4,16 +4,11 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Generic, Optional
+from typing import TYPE_CHECKING, Generic, Optional
 
 from typing_extensions import Self, TypeVar, override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_scrg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
-from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
+from stereomolgraph.algorithms.circular import color_refine_scrg
 from stereomolgraph.coords import BondsFromDistance, GeometryProtocol
 from stereomolgraph.graphs.crg import Change, CondensedReactionGraph
 from stereomolgraph.graphs.mg import AtomId, Bond, MolGraph
@@ -26,6 +21,9 @@ from stereomolgraph.stereodescriptors import (
 from stereomolgraph.xyz2graph import (
     stero_from_geometry,
 )
+
+if TYPE_CHECKING:
+    import numpy as np
 
 S = TypeVar("S", bound="Stereo")
 
@@ -48,7 +46,7 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
     _atom_stereo_change: defaultdict[AtomId, ChangeDict[AtomStereo]]
     _bond_stereo_change: defaultdict[Bond, ChangeDict[BondStereo]]
 
-    __hash__ = MolGraph.__hash__
+    _match_stereo_change = True
 
     @override
     def __init__(self, mol_graph: Optional[MolGraph] = None):
@@ -62,33 +60,7 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
-        return color_refine_scrg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        return int(numpy_int_multiset_hash(self._get_colors()))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, self.__class__):
-            return NotImplemented
-
-        o_color_array = other._get_colors()
-        s_color_array = self._get_colors()
-
-        return any(
-            vf2pp_all_isomorphisms(
-                self,
-                other,
-                atom_labels=(s_color_array, o_color_array),
-                stereo=True,
-                stereo_change=True,
-                subgraph=False,
-            )
-        )
+        return color_refine_scrg(self)
 
     @property
     def atom_stereo_changes(self) -> Mapping[AtomId, ChangeDict[AtomStereo]]:

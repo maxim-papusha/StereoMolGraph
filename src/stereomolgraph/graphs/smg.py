@@ -8,12 +8,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 import numpy as np
 from typing_extensions import override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_smg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
-from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
+from stereomolgraph.algorithms.circular import color_refine_smg
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import AtomId, Bond, MolGraph
 from stereomolgraph.periodic_table import SYMBOLS
@@ -53,7 +48,7 @@ class StereoMolGraph(MolGraph):
     _atom_stereo: dict[int, AtomStereo]
     _bond_stereo: dict[Bond, BondStereo]
 
-    __hash__ = MolGraph.__hash__
+    _match_stereo = True
 
     @override
     def __init__(self, mol_graph: None | MolGraph = None):
@@ -65,39 +60,9 @@ class StereoMolGraph(MolGraph):
             self._atom_stereo = {}
             self._bond_stereo = {}
 
-
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type",))
-        return color_refine_smg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        else:
-            return int(numpy_int_multiset_hash(self._get_colors()))
-
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, self.__class__):
-            return NotImplemented
-
-        o_color_array = other._get_colors()
-        s_color_array = self._get_colors()
-
-        return any(
-            vf2pp_all_isomorphisms(
-                self,
-                other,
-                atom_labels=(s_color_array, o_color_array),
-                stereo=True,
-                stereo_change=False,
-                subgraph=False,
-            )
-        )
-
+        return color_refine_smg(self)
 
     @property
     def stereo(self) -> Mapping[AtomId | Bond, AtomStereo | BondStereo]:
