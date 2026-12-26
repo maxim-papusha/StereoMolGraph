@@ -46,7 +46,8 @@ def title(pr, *, mermaid=False):
     """Shorten graph labels before escaping markup. Keep full titles in Markdown."""
     text = " ".join(pr.get("title", "").split()) or "Pull request"
     if mermaid and len(text) > 32:
-        text = text[:32].rsplit(" ", 1)[0] + "…"
+        phrase = re.split(r" (?:and|as|for|to|with) ", text, maxsplit=1)[0]
+        text = phrase if 16 <= len(phrase) <= 32 else text[:32].rsplit(" ", 1)[0] + "…"
     prefix = "#" if mermaid else "&#"
     return "".join(
         char if char.isalnum() or char in " +.,:()-/…" else f"{prefix}{ord(char)};"
@@ -173,10 +174,12 @@ class Graph:
             return "\n".join([*lines, "No open pull requests."])
 
         order = self.merge_order()
+        # GitHub expands PR numbers into full titles inside Markdown lists.
+        summary = []
         for n in order:
             status, message = self.results[n]
             if status == "failure":
-                lines.append(f"- **Blocked** · #{n} · {self.errors.get(n, message)}")
+                summary.append(f"**Blocked** · #{n} · {self.errors.get(n, message)}")
             elif status == "success":
                 label = "No open prerequisites"
                 if self.state(n) == "Draft":
@@ -185,7 +188,8 @@ class Graph:
                     f"#{d}" for d in self.dependents.get(n, []) if self.waits[d] == [n]
                 ]
                 note = f" · Unblocks {', '.join(clears)}" if clears else ""
-                lines.append(f"- **{label}** · #{n} {title(self.prs[n])}{note}")
+                summary.append(f"**{label}** · #{n} {title(self.prs[n])}{note}")
+        lines.append("  \n".join(summary))
 
         if self.dependents:
             lines.extend(
