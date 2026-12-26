@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from typing import Any
 
 from stereomolgraph import (
@@ -9,6 +10,7 @@ from stereomolgraph import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.graphs.crg import Change
 from stereomolgraph.periodic_table import SYMBOLS
 from stereomolgraph.stereodescriptors import (
     AtropBond,
@@ -23,8 +25,7 @@ from stereomolgraph.stereodescriptors import (
     TrigonalBipyramidal,
 )
 
-BondAutoCls = int
-MappingId = int
+_STAGES = (Change.BROKEN, Change.FLEETING, Change.FORMED)
 
 STEREO_CLASSES: dict[str, type] = {
     "Tetrahedral": Tetrahedral,
@@ -37,14 +38,73 @@ STEREO_CLASSES: dict[str, type] = {
     "RigidBond13": RigidBond13,
     "RigidBond23": RigidBond23,
     "RigidBond33": RigidBond33,
+    "NonRotatableBond": RigidBond33,  # Name used through 0.0.21b.
 }
 
 
-def _atom_entries(records: Any):
-    """Read numeric atom entries and older objects keyed by atom ID."""
+def _stereo_entries(records: Any, section: str):
+    """Read numeric entries and legacy objects keyed by JSON-encoded sites."""
     if isinstance(records, dict):
-        return ((int(atom), entry) for atom, entry in records.items())
-    return records
+        records = ((json.loads(key), value) for key, value in records.items())
+    for site, value in records:
+        if section == "Bond Stereo":
+            if not (
+                isinstance(site, list)
+                and len(site) == 2
+                and all(type(i) is int for i in site)
+                and site[0] != site[1]
+            ):
+                raise ValueError(f"Invalid stereo bond {site}")
+        elif type(site) is not int:
+            raise ValueError(f"Invalid stereo atom {site}")
+        yield site, value
+
+
+def _read_atoms(graph: MolGraph, data: dict[str, Any]) -> None:
+    """Older files stored masses separately or as atom attributes."""
+    masses = {}
+
+    def record_mass(atom: int, mass: int) -> None:
+        if atom in masses:
+            raise ValueError(f"Duplicate isotope entry for atom {atom}")
+        masses[atom] = mass
+
+    for atom, mass in data.get("Isotopes", []):
+        record_mass(int(atom), mass)
+    for entry in data.get("Atoms", []):
+        atom, symbol, *mass = entry
+        graph.add_atom(int(atom), symbol)
+        if mass:
+            (number,) = mass
+            record_mass(int(atom), number)
+    for atom, attrs in data.get("Atom Attributes", []):
+        for name, value in attrs.items():
+            if name == "atom_type":
+                raise ValueError("Atom types belong in the Atoms section")
+            if name == "isotope":
+                record_mass(int(atom), value)
+            else:
+                graph.set_atom_attribute(int(atom), name, value)
+    for atom, mass in masses.items():
+        if atom not in graph.atoms:
+            raise ValueError(f"Unknown atom {atom} in isotope entry")
+        graph.set_atom_attribute(atom, "isotope", mass)
+
+
+def _legacy_changes(data: dict[str, Any]) -> dict[str, Any]:
+    """Convert separate bond lists and site-first stereo changes to stages."""
+    stages = {}
+    for change in _STAGES:
+        stage = {"Bonds": data.get(f"{change.name.title()} Bonds", [])}
+        for section in ("Atom Stereo", "Bond Stereo"):
+            records = data.get(f"{section} Changes", [])
+            stage[section] = [
+                (site, changes[change.name])
+                for site, changes in _stereo_entries(records, section)
+                if changes.get(change.name)
+            ]
+        stages[change.name] = stage
+    return stages
 
 
 class JSONHandler:
@@ -52,8 +112,8 @@ class JSONHandler:
 
     Each atom is ``[id, symbol]`` or ``[id, symbol, mass_number]``.
     Attributes, stereo and stereo changes use ``[id, data]`` for atoms and
-    ``[[i, j], data]`` for bonds. Older atom stereo objects are accepted.
-    Older string keys for bond stereo and its changes are unsupported.
+    ``[[i, j], data]`` for bonds. The reader accepts legacy string-keyed
+    stereo objects and reaction changes grouped by stage.
     """
 
     @staticmethod
@@ -160,64 +220,53 @@ class JSONHandler:
 
         graph = graph_cls()
 
-        for atom_id, atom_type, *isotope in graph_payload.get("Atoms", []):
-            graph.add_atom(int(atom_id), atom_type, *isotope)
+        _read_atoms(graph, graph_payload)
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))
 
+        stages = graph_payload.get("Changes")
         if isinstance(graph, CondensedReactionGraph):
-            for bond_entry in graph_payload.get("Formed Bonds", []):
-                graph.add_formed_bond(*map(int, bond_entry))
-            for bond_entry in graph_payload.get("Broken Bonds", []):
-                graph.add_broken_bond(*map(int, bond_entry))
-            for bond_entry in graph_payload.get("Fleeting Bonds", []):
-                graph.add_fleeting_bond(*map(int, bond_entry))
-
-        for atom, attrs in graph_payload.get("Atom Attributes", []):
-            if "atom_type" in attrs or "isotope" in attrs:
-                raise ValueError("Atom types and isotopes belong in the Atoms section")
-            for name, value in attrs.items():
-                graph.set_atom_attribute(atom, name, value)
+            if stages is None:
+                stages = _legacy_changes(graph_payload)
+            for name, stage in stages.items():
+                change = Change[name]
+                for bond in stage.get("Bonds", []):
+                    # Some legacy files also list fleeting bonds in Bonds.
+                    graph.add_bond(*map(int, bond), reaction=change)
 
         for (atom1, atom2), attrs in graph_payload.get("Bond Attributes", []):
             for name, value in attrs.items():
-                graph.set_bond_attribute(atom1, atom2, name, value)
+                graph.set_bond_attribute(int(atom1), int(atom2), name, value)
 
         if isinstance(graph, StereoMolGraph):
-            for atom, entry in _atom_entries(graph_payload.get("Atom Stereo", [])):
-                stereo_obj = cls._stereo_from_payload(entry, atom)
-                if stereo_obj is not None:
-                    graph.set_atom_stereo(stereo_obj)
-
-            for bond, entry in graph_payload.get("Bond Stereo", []):
-                stereo_obj = cls._stereo_from_payload(entry, bond)
-                if stereo_obj is not None:
-                    graph.set_bond_stereo(stereo_obj)
+            for section, setter in (
+                ("Atom Stereo", graph.set_atom_stereo),
+                ("Bond Stereo", graph.set_bond_stereo),
+            ):
+                for site, entry in _stereo_entries(
+                    graph_payload.get(section, []), section
+                ):
+                    stereo = cls._stereo_from_payload(entry, site)
+                    if stereo is not None:
+                        setter(stereo)
 
         if isinstance(graph, StereoCondensedReactionGraph):
-            atom_changes = graph_payload.get("Atom Stereo Changes", [])
-            for atom, change_dict in _atom_entries(atom_changes):
-                broken = cls._stereo_from_payload(change_dict.get("BROKEN"), atom)
-                formed = cls._stereo_from_payload(change_dict.get("FORMED"), atom)
-                fleeting = cls._stereo_from_payload(change_dict.get("FLEETING"), atom)
-                if any((broken, formed, fleeting)):
-                    graph.set_atom_stereo_change(
-                        broken=broken,
-                        formed=formed,
-                        fleeting=fleeting,
-                    )
+            # Each setter replaces all stages at a site, so collect them first.
+            for section, site_attr, setter in (
+                ("Atom Stereo", "central_atom", graph.set_atom_stereo_change),
+                ("Bond Stereo", "bond", graph.set_bond_stereo_change),
+            ):
+                by_site = defaultdict(dict)
+                for name, stage in stages.items():
+                    for site, entry in _stereo_entries(stage.get(section, []), section):
+                        stereo = cls._stereo_from_payload(entry, site)
+                        if stereo is not None:
+                            key = getattr(stereo, site_attr)
+                            by_site[key][Change[name].value] = stereo
+                for records in by_site.values():
+                    setter(**records)
 
-            for bond, change_dict in graph_payload.get("Bond Stereo Changes", []):
-                broken = cls._stereo_from_payload(change_dict.get("BROKEN"), bond)
-                formed = cls._stereo_from_payload(change_dict.get("FORMED"), bond)
-                fleeting = cls._stereo_from_payload(change_dict.get("FLEETING"), bond)
-                if any((broken, formed, fleeting)):
-                    graph.set_bond_stereo_change(
-                        broken=broken,
-                        formed=formed,
-                        fleeting=fleeting,
-                    )
         if freeze:
             graph.freeze()
         return graph

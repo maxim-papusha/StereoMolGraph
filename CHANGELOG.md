@@ -13,8 +13,8 @@
   graphs containing bonded atoms without defined atom stereo.
 - Support isotopes in graph matching, circular fingerprints and RDKit conversion.
   Custom atom attributes used by `label_hash` must fit in signed 64-bit integers.
-- JSON uses numeric IDs for attributes, stereo and stereo changes. Convert older keys in
-  `Bond Stereo` and `Bond Stereo Changes` to `[[i, j], data]` entries before loading.
+- JSON uses numeric IDs for attributes, stereo and stereo changes. The reader also
+  accepts older string keys, `NonRotatableBond` and changes grouped by stage.
 
 ### Fixed
 
