@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import itertools
-from collections import defaultdict, deque
-from typing import TYPE_CHECKING, cast
+from collections import defaultdict
+from functools import cache
+from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator, Sequence
-    from typing import Literal, TypeVar
+    from collections.abc import Callable, Collection, Iterator
+    from typing import TypeVar
 
     from stereomolgraph.graphs import (
         CondensedReactionGraph,
@@ -167,11 +168,27 @@ def circular_generator(
         yield atom_hash_view
 
 
+@cache
+def _bond_type_label(cls: type) -> np.int64:
+    """Distinguish types with the same permutations, e.g. PlanarBond and AtropBond."""
+    name = f"{cls.__module__}.{cls.__qualname__}"
+    return _numpy_int_tuple_hash(np.fromiter(map(ord, name), dtype=np.int64))[()]
+
+
 def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    *,
+    include_placeholder_stereo: bool = True,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
     """Run the Stereochemistry-Aware Circular Algorithm for StereoMolGraph.
+
+    Atom stereo contributes from radius one. Bond stereo, including its type,
+    contributes from radius two, when both ends' ligands are in reach.
+
+    :param include_placeholder_stereo: Keep descriptors with ``None`` ligand
+        placeholders, as in ``StereoMolGraph.subgraph``. Set to false for lookup
+        against fragments that omit these descriptors.
 
     See :cite:`papusha2026circular`.
     """
@@ -209,7 +226,6 @@ def circular_stereo_generator(
 
     grouped_atom_stereo: dict = defaultdict(list)
     atoms_with_atom_stereo: set[int] = set()
-    atoms_with_bond_stereo: set[int] = set()
 
     grouped_bond_stereo: dict = defaultdict(list)
 
@@ -217,8 +233,6 @@ def circular_stereo_generator(
     as_perm_atoms = []
     as_nbr_atoms = []
 
-    bs_atoms = []
-    bs_nbr_atoms = []
     bs_perm_atoms = []
 
     # i: arrays to store intermediate values.
@@ -227,11 +241,12 @@ def circular_stereo_generator(
     i_a_perm = []
     i_a = []
 
-    i_b_perm_nbrs = []
     i_b_perm = []
     i_b = []
 
     for atom, stereo in smg.atom_stereo.items():
+        if not include_placeholder_stereo and None in stereo.atoms:
+            continue
         if stereo.parity is not None:
             nbr_atoms = (
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
@@ -242,15 +257,15 @@ def circular_stereo_generator(
             atoms_with_atom_stereo.add(atom)
 
     for bond, stereo in smg.bond_stereo.items():
+        if not include_placeholder_stereo and None in stereo.atoms:
+            continue
         if stereo.parity is not None:
             nbr_atoms = (
                 stereo.atoms if stereo.parity != -1 else stereo._inverted_atoms()  # type: ignore
             )
 
-            grouped_bond_stereo[stereo.PERMUTATION_GROUP].append((bond, nbr_atoms))
-
-            for atom in bond:
-                atoms_with_bond_stereo.add(atom)
+            key = (type(stereo), stereo.PERMUTATION_GROUP)
+            grouped_bond_stereo[key].append((bond, nbr_atoms))
 
     atoms_without_atom_stereo = set(smg.atoms) - atoms_with_atom_stereo
 
@@ -319,7 +334,7 @@ def circular_stereo_generator(
             # by reference
 
     # bond_stereo
-    for perm_group, atom_nbr_atoms_list_tup in grouped_bond_stereo.items():
+    for (cls, perm_group), atom_nbr_atoms_list_tup in grouped_bond_stereo.items():
         atom_arr_ids = np.array(
             [
                 [arr_id_dict[atom] for atom in bond]
@@ -327,8 +342,6 @@ def circular_stereo_generator(
             ],
             dtype=np.int16,
         )
-        bs_atoms.append(atom_arr_ids)
-
         nbr_atoms = np.array(
             [
                 [arr_id_dict[a] for a in nbr_lst]
@@ -337,17 +350,15 @@ def circular_stereo_generator(
             dtype=np.int16,
         )
 
-        bs_nbr_atoms.append(nbr_atoms)
         arr_perm_group = np.array(perm_group, dtype=np.int8)
         perm_atoms = nbr_atoms[..., arr_perm_group]
         bs_perm_atoms.append(perm_atoms)
 
-        # intermediate arrays
-        b_perm_nbrs = np.zeros(perm_atoms.shape, dtype=np.int64)
-        i_b_perm_nbrs.append(b_perm_nbrs)
-        i_b_perm.append(np.zeros(b_perm_nbrs.shape[0:2], dtype=np.int64))
-        i_bond_stereo = np.zeros(b_perm_nbrs.shape[0:1], dtype=np.int64)
-        i_bond_stereo.fill(_numpy_int_tuple_hash(_numpy_int_tuple_hash(arr_perm_group)))
+        # Keep the type separate from the unordered permutation hashes.
+        b_perm = np.empty((len(atom_arr_ids), len(perm_group) + 1), dtype=np.int64)
+        b_perm[:, 0] = _bond_type_label(cls)
+        i_b_perm.append(b_perm)
+        i_bond_stereo = np.empty(len(atom_arr_ids), dtype=np.int64)
         i_b.append(i_bond_stereo)
 
         for stereo_id, (atom_arr_id1, atom_arr_id2) in enumerate(atom_arr_ids):
@@ -379,7 +390,7 @@ def circular_stereo_generator(
         i_hash = np.empty((len(pntr_groups), key), dtype=np.int64)
         i_atoms_with_n_stereo.append((atoms, i_hash, pntr_groups))
 
-    for count in itertools.count(1, 1):
+    for radius in itertools.count(1):
         # atom stereo
         for perm_atoms, a_perm_nbrs, a_perm, a in zip(
             as_perm_atoms, i_a_perm_nbrs, i_a_perm, i_a
@@ -396,24 +407,30 @@ def circular_stereo_generator(
             pair[:, 1] = atom_hash[ids]
             _numpy_int_tuple_hash(pair, out=d)
 
-        # bond stereo
-        if count != 0:
-            for perm_atoms, b_perm_nbrs, b_perm, b in zip(
-                bs_perm_atoms, i_b_perm_nbrs, i_b_perm, i_b
-            ):
-                _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm)
-                numpy_int_multiset_hash(b_perm, out=b)
+        # Bond descriptors reach two bonds away, so they use radius i - 2.
+        if radius > 1:
+            for perm_atoms, b_perm, b in zip(bs_perm_atoms, i_b_perm, i_b):
+                _numpy_int_tuple_hash(prev_atom_hash[perm_atoms], out=b_perm[:, 1:])
+                b_perm[:, 1:].sort(axis=1)
+                _numpy_int_tuple_hash(b_perm, out=b)
 
+        # Save radius i - 1 before writing any group of new atom colors.
+        if i_b:
+            prev_atom_hash[:] = atom_hash
         for (
             atoms,
             i_stereo,
             ptr_lsts,
         ) in i_atoms_with_n_stereo:  # atoms, i_stereo, group
-            prev_atom_hash[:] = atom_hash[:]
-
-            i_stereo[:] = np.asarray(
-                [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
-            )
+            # The first entry is always the atom term. At radius one even the
+            # number of incident bond descriptors must stay out of the key.
+            if radius == 1:
+                i_stereo = i_stereo[:, :1]
+                i_stereo[:, 0] = [ptrs[0].item() for ptrs in ptr_lsts]
+            else:
+                i_stereo[:] = np.asarray(
+                    [[ptr.item() for ptr in ptr_list] for ptr_list in ptr_lsts]
+                )
             atom_hash[atoms] = numpy_int_multiset_hash(i_stereo)
         atom_hash_view = atom_hash[:-1].view()
         atom_hash_view.setflags(write=False)
@@ -500,6 +517,8 @@ def _color_refine(
     generator: Callable,
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
+    *,
+    has_bond_stereo: bool = False,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     sm_generator = generator(graph, atom_labels=atom_labels)
 
@@ -508,15 +527,15 @@ def _color_refine(
     atom_hash = next(sm_generator)
     n_atom_classes = np.unique(atom_hash).shape[0]
 
+    # Bond descriptors read colors from two rounds back. Even if every atom
+    # is distinct, the latest ligand colors still need to reach the bond.
+    required_stable_rounds = 2 if has_bond_stereo else 1
+    stable_rounds = 0
     counter = itertools.count(1, 1) if max_iter is None else range(max_iter + 1)
     for _ in counter:
         atom_hash = next(sm_generator)
         new_n_classes = np.unique(atom_hash).shape[0]
-        if new_n_classes == n_atom_classes:
-            break
-        elif new_n_classes == n_atoms:
-            break
-        elif new_n_classes < n_atom_classes:
+        if new_n_classes < n_atom_classes:
             raise RuntimeError("Number of atom classes decreased.")
         elif new_n_classes > n_atoms:
             raise RuntimeError(
@@ -524,8 +543,12 @@ def _color_refine(
                 f"n_classes: {new_n_classes} and n_atoms: {n_atoms}, "
                 f"old_classes{n_atom_classes}"
             )
-        else:
-            n_atom_classes = new_n_classes
+        stable_rounds = stable_rounds + 1 if new_n_classes == n_atom_classes else 0
+        if stable_rounds == required_stable_rounds:
+            break
+        if new_n_classes == n_atoms and not has_bond_stereo:
+            break
+        n_atom_classes = new_n_classes
 
     return atom_hash
 
@@ -553,6 +576,7 @@ def color_refine_smg(
         generator=circular_stereo_generator,
         max_iter=max_iter,
         atom_labels=atom_labels,
+        has_bond_stereo=any(s.parity is not None for s in graph.bond_stereo.values()),
     )
 
 
@@ -574,11 +598,18 @@ def color_refine_scrg(
     max_iter: int | None = None,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
+    has_bond_stereo = any(s.parity is not None for s in graph.bond_stereo.values())
+    has_bond_change = any(
+        s is not None and s.parity is not None
+        for changes in graph.bond_stereo_changes.values()
+        for s in changes.values()
+    )
     return _color_refine(
         graph=graph,
         generator=reaction_circular_stereo_generator,
         max_iter=max_iter,
         atom_labels=atom_labels,
+        has_bond_stereo=has_bond_stereo or has_bond_change,
     )
 
 
@@ -622,108 +653,161 @@ def modulo_fold(vec: np.ndarray, n_bits: int = 1024, count: bool = True) -> np.n
     return fp
 
 
+def _incident_bond_sets(graph: MolGraph) -> dict[int, frozenset[int]]:
+    """At radius one, each center covers exactly its incident bonds."""
+    incident: dict[int, set[int]] = {atom: set() for atom in graph.atoms}
+    for index, bond in enumerate(graph.bonds):
+        for atom in bond:
+            incident[atom].add(index)
+    return {atom: frozenset(bonds) for atom, bonds in incident.items()}
+
+
+def _circular_fingerprint(
+    graph: MolGraph,
+    gen: Iterator[np.ndarray],
+    radius: int,
+    *,
+    include_radius_zero: bool,
+    n_bits: int | None,
+    count: bool,
+    accumulate: bool,
+    include_hydrogens: bool,
+    deduplicate_bond_sets: bool,
+) -> np.ndarray:
+    """Collect each requested radius before folding the identifiers."""
+    if radius < 0:
+        raise ValueError("radius must be nonnegative")
+    if n_bits is not None and n_bits < 0:
+        raise ValueError("n_bits must be nonnegative or None")
+
+    # Isolated atoms retain their initial label at every refinement step.
+    centers = [
+        index
+        for index, (atom, element) in enumerate(zip(graph.atoms, graph.atom_types))
+        if (include_hydrogens or element != 1)
+        and (include_radius_zero or graph.bonded_to(atom))
+    ]
+    if deduplicate_bond_sets:
+        neighbors = graph.neighbors
+        atoms = tuple(graph.atoms)
+        environments = _incident_bond_sets(graph)
+        # Isolated atoms have no positive-radius bond environment.
+        seen: set[frozenset[int]] = {frozenset()}
+
+    layers = []
+    for r, colors in zip(range(radius + 1), gen):
+        if r == 0 and not include_radius_zero:
+            continue
+        keep = accumulate or r == radius
+        if not deduplicate_bond_sets or r == 0:
+            if keep:
+                layers.append(colors[centers])
+            continue
+
+        if r > 1:
+            environments = {
+                atom: environments[atom].union(*(environments[n] for n in adjacent))
+                for atom, adjacent in neighbors.items()
+            }
+        if not keep:
+            # Earlier radii take precedence even when only the last is requested.
+            seen.update(environments[atoms[index]] for index in centers)
+            continue
+
+        minima: dict[frozenset[int], np.int64] = {}
+        for index in centers:
+            bonds = environments[atoms[index]]
+            if bonds in seen:
+                continue
+            if bonds not in minima or colors[index] < minima[bonds]:
+                minima[bonds] = colors[index]
+        seen.update(minima)
+        layers.append(np.fromiter(minima.values(), dtype=np.int64))
+
+    fp = np.concatenate(layers) if layers else np.empty(0, dtype=np.int64)
+    if n_bits:
+        return modulo_fold(fp, n_bits, count=count)
+    if count:
+        return fp
+    try:
+        return np.unique(fp, sorted=False)
+    except TypeError:  # NumPy < 2.3 has no sorted keyword.
+        return np.unique(fp)
+
+
 def circular_fingerprint(
     graph: MolGraph,
     radius: int = 3,
-    n_bits: int = 2048,
+    n_bits: int | None = 2048,
     count: bool = True,
     accumulate: bool = True,
     include_hydrogens: bool = False,
+    *,
+    deduplicate_bond_sets: bool = False,
 ) -> np.ndarray:
-    """Build a circular fingerprint for a molecular graph.
-
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    """Build a 1-WL circular fingerprint for a molecular graph.
 
     :param graph: Molecular graph to fingerprint.
-    :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
-    :param accumulate: Whether to include identifiers from all radii up to
-        ``radius`` instead of only the final radius.
-    :param include_hydrogens: Whether to include hydrogen-centered
-        environments.
+    :param radius: Maximum bond radius to include. Radius zero uses atom types.
+    :param n_bits: Length of the folded fingerprint. Use ``0`` or ``None`` to
+        return unfolded identifiers.
+    :param count: Count occurrences instead of recording presence. Unfolded
+        output repeats identifiers for counts and returns unique IDs for presence.
+    :param accumulate: Include all radii up to ``radius`` or only the final radius
+        if false.
+    :param include_hydrogens: Include hydrogen-centered environments. Hydrogens
+        can belong to the environment of any center.
+    :param deduplicate_bond_sets: Apply ECFP-style duplicate structure removal
+        before folding. Each nonempty set of covered bonds contributes the
+        smallest unfolded identifier at its first radius only. Earlier radii
+        are checked even with ``accumulate=False``. Radius zero is unchanged.
+        Bonds to explicit hydrogens count even when H centers are excluded.
     """
-    gen = circular_generator(graph)
-
-    all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
-
-    if include_hydrogens:
-        for _, colors in zip(range(radius + 1), gen):
-            all_colors.append(colors.copy() if accumulate else colors)
-
-    elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
-        for _, colors in zip(range(radius + 1), gen):
-            # colors is always copied because of fancy indexing
-            all_colors.append(colors[non_hydrogens])
-
-    if not all_colors:
-        return np.zeros(n_bits, dtype=np.uint32)
-
-    fp = np.concatenate(all_colors)
-    if n_bits:
-        fp = modulo_fold(fp, n_bits, count=count)
-    elif not n_bits and not count:
-        fp = np.unique(fp, sorted=False)
-    return fp
+    return _circular_fingerprint(
+        graph,
+        circular_generator(graph),
+        radius,
+        include_radius_zero=True,
+        n_bits=n_bits,
+        count=count,
+        accumulate=accumulate,
+        include_hydrogens=include_hydrogens,
+        deduplicate_bond_sets=deduplicate_bond_sets,
+    )
 
 
 def circular_stereo_fingerprint(
     graph: StereoMolGraph,
     radius: int = 3,
-    n_bits: int = 2048,
+    n_bits: int | None = 2048,
     count: bool = True,
     accumulate: bool = True,
     include_hydrogens: bool = False,
+    *,
+    deduplicate_bond_sets: bool = False,
+    include_placeholder_stereo: bool = True,
 ) -> np.ndarray:
-    """Build a circular stereo fingerprint for a molecular graph.
+    """Build a circular stereo fingerprint starting at bond radius one.
 
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    Options follow :func:`circular_fingerprint`. Set ``deduplicate_bond_sets=True``
+    to apply ECFP-style duplicate structure removal across radii before folding.
+    Initial atom labels seed refinement but are excluded from both unfolded
+    and modulo-folded fingerprints. Isolated atoms never refine and contribute
+    no identifiers. Radius zero returns an empty array or an all-zero vector.
 
-    :param graph: Molecular graph to fingerprint.
-    :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
-    :param accumulate: Whether to include identifiers from all radii up to
-        ``radius`` instead of only the final radius.
-    :param include_hydrogens: Whether to include hydrogen-centered
-        environments.
+    :param include_placeholder_stereo: Keep atom and bond descriptors with
+        ``None`` ligands. See :func:`circular_stereo_generator`.
     """
-    gen = circular_stereo_generator(graph)
-
-    # Skip iteration 0 (atom types only) — start from radius 1
-    next(gen)
-
-    all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
-
-    if include_hydrogens:
-        for _, colors in zip(range(1, radius + 1), gen):
-            all_colors.append(colors.copy() if accumulate else colors)
-
-    elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
-        for _, colors in zip(range(1, radius + 1), gen):
-            # colors is always copied because of fancy indexing
-            all_colors.append(colors[non_hydrogens])
-
-    if not all_colors:
-        return np.zeros(n_bits, dtype=np.uint32)
-
-    fp = np.concatenate(all_colors)
-    if n_bits:
-        fp = modulo_fold(fp, n_bits, count=count)
-    elif not n_bits and not count:
-        fp = np.unique(fp, sorted=False)
-    return fp
+    return _circular_fingerprint(
+        graph,
+        circular_stereo_generator(
+            graph, include_placeholder_stereo=include_placeholder_stereo
+        ),
+        radius,
+        include_radius_zero=False,
+        n_bits=n_bits,
+        count=count,
+        accumulate=accumulate,
+        include_hydrogens=include_hydrogens,
+        deduplicate_bond_sets=deduplicate_bond_sets,
+    )
