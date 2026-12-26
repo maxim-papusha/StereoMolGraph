@@ -39,6 +39,16 @@ draft prerequisites keep it pending. Missing PRs, cycles, invalid declarations
 and dependencies closed without merging fail it. Fix the declaration or reopen
 the prerequisite. A merged dependency stays in the table for context.
 
+If a declaration is invalid, an existing status block displays the error.
+If the markers are damaged or the declaration is inside the block, the
+workflow leaves the description untouched. Check the commit status for the
+error. Temporary failures reading a prerequisite are retried twice. If the
+lookup still fails, the run stops before publishing any results.
+
+The workflow checks for intervening edits before updating a PR or issue
+description. GitHub replaces the entire body on save, so a simultaneous edit
+can still be lost between the final check and the write.
+
 The status is advisory unless a branch rule requires it. Review the declaration
 itself, since PR authors can edit it. Check the target branch, CI and review
 before merging. The workflow never changes branches or merges PRs.

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from collections import defaultdict
 from graphlib import CycleError, TopologicalSorter
 from urllib.error import HTTPError, URLError
@@ -23,24 +24,24 @@ COLORS = {
 }
 
 
-def check_markers(body):
+def status_span(body):
+    """Find the replaceable block without swallowing a user's declaration."""
     if START not in body and END not in body:
-        return False
+        return None
     if (
         body.count(START) != 1
         or body.count(END) != 1
         or body.find(START) > body.find(END)
     ):
         raise ValueError("Check dependency status markers")
-    return True
+    start, end = body.index(START), body.index(END)
+    if "<!-- dependencies" in body[start:end].lower():
+        raise ValueError("Move the dependency declaration outside the status block")
+    return start, end + len(END)
 
 
 def declarations(body):
-    """Read one standalone comment. Reject ambiguous markers before writing."""
-    if check_markers(body):
-        section = body.split(START)[1].split(END)[0]
-        if "<!-- dependencies" in section:
-            raise ValueError("Move the dependency declaration outside the status block")
+    """Read one standalone dependency declaration."""
     lines = [
         line.strip()
         for line in body.splitlines()
@@ -60,13 +61,14 @@ def declarations(body):
     return list(dict.fromkeys(map(int, parts)))
 
 
-def replace_block(body, section):
+def replace_block(body, section, span):
     """Preserve everything outside the two markers, including line endings."""
     newline = "\r\n" if "\r\n" in body else "\n"
     block = newline.join([START, *section.splitlines(), END])
-    if not check_markers(body):
+    if span is None:
         return body + (newline * 2 if body else "") + block
-    return body.split(START)[0] + block + body.split(END)[1]
+    start, end = span
+    return body[:start] + block + body[end:]
 
 
 def title(pr, *, mermaid=False):
@@ -97,10 +99,13 @@ class Graph:
         self.prs = {pr["number"]: pr for pr in pulls}
         self.edges = {}
         self.errors = {}
+        self.spans = {}
         self.undeclared = set()
         for n, pr in self.prs.items():
+            body = pr.get("body") or ""
             try:
-                deps = declarations(pr.get("body") or "")
+                self.spans[n] = status_span(body)
+                deps = declarations(body)
                 if deps is None:
                     self.undeclared.add(n)
                 self.edges[n] = deps or []
@@ -183,7 +188,8 @@ class Graph:
 
     def description(self, n):
         body = self.prs[n].get("body") or ""
-        if n in self.errors:
+        span = self.spans.get(n)
+        if n in self.errors and span is None:
             return body
         if n in self.undeclared:
             nl = "\r\n" if "\r\n" in body else "\n"
@@ -197,11 +203,13 @@ class Graph:
             lines.extend(["", "| Prerequisite | State |", "| --- | --- |"])
             for d in self.edges[n]:
                 lines.append(f"| #{d} {title(self.prs[d])} | {self.state(d)} |")
-        lines.extend(["", self.diagram(n)])
-        return replace_block(body, "\n".join(lines))
+        if n not in self.errors:
+            lines.extend(["", self.diagram(n)])
+        return replace_block(body, "\n".join(lines), span)
 
     def tracker(self, body):
-        if START not in body:
+        span = status_span(body)
+        if span is None:
             raise ValueError("Missing tracker marker")
         lines = ["## Merge order", ""]
         if not self.edges:
@@ -226,7 +234,7 @@ class Graph:
                     f"| #{n} {title(self.prs[n])} | {self.state(n)} "
                     f"| {deps or '—'} | {self.results[n][1]} |"
                 )
-        return replace_block(body, "\n".join(lines))
+        return replace_block(body, "\n".join(lines), span)
 
 
 def api(path, method="GET", **fields):
@@ -256,12 +264,19 @@ def open_pulls():
 
 
 def lookup(n):
-    try:
-        return api(f"pulls/{n}")
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise
-        return None
+    """Retry temporary lookup failures and reserve None for a 404."""
+    for attempt in range(3):
+        try:
+            return api(f"pulls/{n}")
+        except HTTPError as exc:
+            if exc.code == 404:
+                return None
+            if attempt == 2 or exc.code not in (408, 500, 502, 503, 504):
+                raise
+        except (URLError, TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+        time.sleep(attempt + 1)
 
 
 def update_status(sha, results):
@@ -285,6 +300,23 @@ def update_status(sha, results):
     )
 
 
+def update_description(path, snapshot, body):
+    """Skip unchanged bodies and reject edits visible before the write."""
+    if body == (snapshot["body"] or ""):
+        return
+    # GitHub has no conditional PATCH for these bodies. Keep the final read
+    # next to the write to minimize the remaining race with author edits.
+    live = api(path)
+    if (
+        live["body"] != snapshot["body"]
+        or live["state"] != snapshot["state"]
+        or ("head" in snapshot and live["head"]["sha"] != snapshot["head"]["sha"])
+    ):
+        # Abort this snapshot before publishing stale dependency statuses.
+        raise RuntimeError(f"{path} changed during refresh")
+    api(path, "PATCH", body=body)
+
+
 def refresh():
     graph = Graph(open_pulls(), lookup)
     failures = []
@@ -292,19 +324,8 @@ def refresh():
     for n in graph.edges:
         pr = graph.prs[n]
         statuses[pr["head"]["sha"]].append(graph.results[n])
-        body = graph.description(n)
-        if body == (pr.get("body") or ""):
-            continue
         try:
-            # Do not overwrite an edit made after the initial list request.
-            live = api(f"pulls/{n}")
-            if (
-                live["state"] != "open"
-                or live["body"] != pr["body"]
-                or live["head"]["sha"] != pr["head"]["sha"]
-            ):
-                raise ValueError("PR changed during refresh")
-            api(f"pulls/{n}", "PATCH", body=body)
+            update_description(f"pulls/{n}", pr, graph.description(n))
         except (URLError, TimeoutError, ValueError) as exc:
             failures.append(f"PR #{n} · {exc}")
 
@@ -314,10 +335,12 @@ def refresh():
         except (URLError, TimeoutError, ValueError) as exc:
             failures.append(f"Status for {sha} · {exc}")
 
-    tracker = api(f"issues/{TRACKER}")
+    path = f"issues/{TRACKER}"
+    tracker = api(path)
     body = graph.tracker(tracker["body"] or "")
-    if body != tracker["body"] or tracker["state"] != "open":
-        api(f"issues/{TRACKER}", "PATCH", body=body, state="open")
+    update_description(path, tracker, body)
+    if tracker["state"] != "open":
+        api(path, "PATCH", state="open")
     if failures:
         raise RuntimeError("\n".join(failures))
 
