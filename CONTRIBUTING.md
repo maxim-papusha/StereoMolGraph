@@ -58,7 +58,7 @@ The package uses a `src/` layout. The main entry points are:
 | `src/stereomolgraph/rdmol2graph.py`, `src/stereomolgraph/graph2rdmol.py` | Conversion between RDKit molecules and graph objects. |
 | `src/stereomolgraph/coords.py`, `src/stereomolgraph/xyz2graph.py` | Geometry handling and construction of graphs from coordinates. |
 | `src/stereomolgraph/io/json.py` | Read and write molecular and reaction graphs as JSON. |
-| `src/stereomolgraph/experimental/` | Experimental stereoisomer generation and compatibility imports. |
+| `src/stereomolgraph/experimental/` | Experimental stereoisomer generation and the deprecated JSON handler. |
 | `tests/unit/`, `tests/unit/data/` | Unit and regression tests, with molecular and reaction geometry fixtures. |
 | `tests/hypothesis/` | Property-based tests using Hypothesis. |
 | `examples/`, `docs/tutorial/` | Example and tutorial notebooks. |

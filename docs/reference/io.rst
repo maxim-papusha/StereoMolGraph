@@ -7,9 +7,11 @@ graphs by default. Pass ``freeze=False`` to keep editing a graph.
 .. doctest::
 
    >>> from io import StringIO
+   >>> from stereomolgraph import MolGraph
    >>> from stereomolgraph.io import json
-   >>> graph = json.loads('{"MolGraph":{"Atoms":[[1,"C",13]],"Bonds":[]}}')
-   >>> graph.get_atom_isotope(1)
+   >>> graph = MolGraph()
+   >>> graph.add_atom(1, "C", isotope=13)
+   >>> json.loads(json.dumps(graph)).get_atom_isotope(1)
    13
    >>> stream = StringIO()
    >>> json.dump(graph, stream)
@@ -18,15 +20,30 @@ graphs by default. Pass ``freeze=False`` to keep editing a graph.
    >>> json.load(StringIO(stream.getvalue()), freeze=False).frozen
    False
 
-For a file, pass an open text stream to ``load`` or ``dump``. The writer keeps
-atom IDs. To compare numbered graphs, first apply
+For a file, pass an open text stream to ``load`` or ``dump``. Each document
+contains the format ``version`` (currently 1), graph ``type`` and graph ``data``.
+The writer keeps atom IDs. To compare numbered graphs, first apply
 :doc:`canonical atom numbering <algorithms/canon>`.
 
-The reader accepts earlier string keys for stereo sites, separate reaction
-bond lists, site-based stereo changes and the former ``NonRotatableBond``
-name. A fleeting bond stored only as an ordinary bond has no recoverable
-change label. Existing imports of ``stereomolgraph.experimental.JSONHandler``
-continue to work.
+Migrating experimental files
+-----------------------------
+
+``stereomolgraph.experimental.JSONHandler`` is deprecated. Use it to read
+unversioned files, then save a new copy with ``json.dump``.
+
+.. code-block:: python
+
+   from stereomolgraph.experimental import JSONHandler
+   from stereomolgraph.io import json
+
+   with open("legacy.json", encoding="utf-8") as source:
+       graph = JSONHandler.json_deserialize(source.read())
+   with open("converted.json", "x", encoding="utf-8") as target:
+       json.dump(graph, target)
+
+The experimental reader accepts string stereo keys, separate reaction bond
+lists, site-based stereo changes and the former ``NonRotatableBond`` name.
+A fleeting bond stored only as an ordinary bond has no recoverable change label.
 
 .. automodule:: stereomolgraph.io.json
-   :members: dump, dumps, load, loads, JSONHandler
+   :members: dump, dumps, load, loads

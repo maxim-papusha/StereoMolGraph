@@ -57,8 +57,8 @@ compare two inputs of the same graph type.
 
 The writer groups changes by stage (``BROKEN``, ``FLEETING``, ``FORMED``).
 This is the file layout. The order used to choose the numbering is given
-above. The reader also accepts legacy reaction files. For comparisons
-across software versions, renumber both graphs with the same version.
+above. To compare graphs across releases, renumber both graphs with the
+same version.
 
 The reader and writer preserve optional isotope masses and JSON-compatible
 atom and bond attributes. Custom attributes do not determine the

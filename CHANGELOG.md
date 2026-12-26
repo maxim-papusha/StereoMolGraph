@@ -3,12 +3,10 @@
 
 ## [unreleased]
 
-- Add `stereomolgraph.io.json` for strings and text streams. Keep the
-  `stereomolgraph.experimental.JSONHandler` import for existing code.
-- Serialize canonically numbered graphs deterministically with `JSONHandler`.
-  Store stereo sites as numeric atom IDs or pairs of IDs.
-  Group bond and stereo changes by reaction stage and read older JSON files.
-  Preserve isotope masses and JSON-compatible atom and bond attributes.
+- Add `stereomolgraph.io.json` for versioned graph files and strings. Preserve
+  isotope masses and attributes and group changes by reaction stage.
+- Deprecate `stereomolgraph.experimental.JSONHandler`. Use it to read old
+  files and write a new copy with `stereomolgraph.io.json.dump`.
 - Add `canon_atom_num()` for canonical numbering of molecules and reactions.
   Order reactions by center connectivity, full connectivity and bond changes,
   endpoint stereochemistry, then fleeting stereochemistry.

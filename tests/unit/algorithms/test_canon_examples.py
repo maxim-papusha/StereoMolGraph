@@ -12,7 +12,7 @@ from stereomolgraph import (
 )
 from stereomolgraph.coords import Geometry
 from stereomolgraph.algorithms.canon import canon_atom_num
-from stereomolgraph.experimental import JSONHandler
+from stereomolgraph.io import json
 from stereomolgraph.graphs.crg import Change
 from tests.unit.graphs import test_crg as crg_examples
 from tests.unit.graphs import test_mg as mg_examples
@@ -147,7 +147,7 @@ def _assert_invariant(graph, changes):
     reference_mapping = canon_atom_num(graph)
     _assert_enumeration_requirements(graph, reference_mapping)
     expected = _canonical_result(graph, reference_mapping)
-    expected_json = JSONHandler.json_serialize(graph.relabel_atoms(reference_mapping))
+    expected_json = json.dumps(graph.relabel_atoms(reference_mapping))
     rng = Random(2026)
     for _ in range(3):
         permuted, relabeling = _permuted(graph, rng, changes)
@@ -159,9 +159,7 @@ def _assert_invariant(graph, changes):
         mapping = canon_atom_num(permuted)
         _assert_enumeration_requirements(permuted, mapping)
         assert _canonical_result(permuted, mapping) == expected
-        assert (
-            JSONHandler.json_serialize(permuted.relabel_atoms(mapping)) == expected_json
-        )
+        assert json.dumps(permuted.relabel_atoms(mapping)) == expected_json
 
 
 _PERMUTATIONS = [pytest.param((change,), id=change) for change in _ORDER_CHANGES] + [

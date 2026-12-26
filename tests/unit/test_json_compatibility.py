@@ -5,7 +5,7 @@ import json
 import pytest
 
 from stereomolgraph import StereoCondensedReactionGraph, StereoMolGraph
-from stereomolgraph.io.json import JSONHandler
+from stereomolgraph.experimental import JSONHandler
 from stereomolgraph.graphs.crg import Change
 from stereomolgraph.stereodescriptors import PlanarBond, RigidBond33, Tetrahedral
 

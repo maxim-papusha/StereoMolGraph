@@ -2,7 +2,7 @@ import pytest
 from rdkit import Chem
 
 from stereomolgraph import StereoCondensedReactionGraph, StereoMolGraph
-from stereomolgraph.experimental import JSONHandler
+from stereomolgraph.io import json
 from stereomolgraph.graph2rdmol import stereo_condensed_reaction_graph_to_rdmol
 from stereomolgraph.stereodescriptors import Allene
 
@@ -100,7 +100,7 @@ def test_skip_resonance_forms_that_create_an_allene():
 def test_allene_json_roundtrip_after_relabeling():
     graph, _ = _allene("FC=C=C(Br)I")
     relabeled = graph.relabel_atoms(dict(enumerate((42, 0, 11, 7, -4, 99, 5))))
-    restored = JSONHandler.json_deserialize(JSONHandler.json_serialize(relabeled))
+    restored = json.loads(json.dumps(relabeled))
     assert restored == graph
     assert restored.get_atom_stereo(11) == Allene((11, 0, 7, 42, 5, -4, 99), 1)
 
