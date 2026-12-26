@@ -12,9 +12,12 @@ from stereomolgraph.experimental._isomers import (
     generate_stereoisomers,
 )
 from stereomolgraph.experimental._json import JSONHandler
+from stereomolgraph.experimental._rsmiles import crg_from_rsmiles, scrg_from_rsmiles
 
 __all__ = [
     "generate_fleeting_stereoisomers",
     "generate_stereoisomers",
     "JSONHandler",
+    "crg_from_rsmiles",
+    "scrg_from_rsmiles",
 ]

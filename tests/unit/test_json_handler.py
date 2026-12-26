@@ -133,6 +133,19 @@ def test_json_roundtrip_rigid_bond33() -> None:
     assert deserialized == smg
 
 
+@pytest.mark.parametrize("parity", [0, None])
+def test_read_nonrotatable_bond_from_021(parity):
+    data = {
+        "Atoms": [[i, "C"] for i in range(8)],
+        "Bonds": [[0, 3], [1, 3], [2, 3], [3, 4], [4, 5], [4, 6], [4, 7]],
+        "Bond Stereo": {"[3, 4]": {"NonRotatableBond": [list(range(8)), parity]}},
+    }
+    graph = JSONHandler.json_deserialize(json.dumps({"StereoMolGraph": data}))
+    expected = RigidBond33(tuple(range(8)), parity)
+    assert graph.bond_stereo[frozenset((3, 4))] == expected
+    assert "RigidBond33" in JSONHandler.json_serialize(graph)
+
+
 def test_json_roundtrip_condensed_reaction_graph(
     sample_crg: CondensedReactionGraph,
 ) -> None:
