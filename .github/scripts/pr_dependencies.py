@@ -69,26 +69,14 @@ def replace_block(body, section):
     return body.split(START)[0] + block + body.split(END)[1]
 
 
-def plain(text):
-    # Only plain text can enter Mermaid and the tracker's Markdown table.
-    words = re.sub(r"[^a-zA-Z0-9+ -]", " ", text).split()
-    return " ".join(words)[:90] or "Pull request"
-
-
-def title(pr):
-    return plain(pr.get("title", ""))
-
-
-def graph_label(pr):
-    match = re.search(
-        r"^<!-- graph-label: ([^\r\n]{1,42}) -->\r?$", pr.get("body") or "", re.M
+def title(pr, *, mermaid=False):
+    """Keep the full title, escaping markup for the target renderer."""
+    text = " ".join(pr.get("title", "").split()) or "Pull request"
+    prefix = "#" if mermaid else "&#"
+    return "".join(
+        char if char.isalnum() or char in " +.,:()-/" else f"{prefix}{ord(char)};"
+        for char in text
     )
-    if match:
-        return plain(match[1])
-    label = title(pr)
-    if len(label) > 42:
-        label = label[:42].rsplit(" ", 1)[0] + "..."
-    return label
 
 
 def ancestors(n, edges):
@@ -179,8 +167,9 @@ class Graph:
             else:
                 style = "other"
             styles.add(style)
-            label = graph_label(self.prs[n])
-            lines.append(f'    P{n}["#{n} {label}"]:::{style}')
+            # Mermaid Markdown strings wrap long titles inside the node.
+            label = title(self.prs[n], mermaid=True)
+            lines.append(f'    P{n}["`#{n} {label}`"]:::{style}')
         for n in sorted(nodes):
             for d in self.edges.get(n, []):
                 if d in nodes:

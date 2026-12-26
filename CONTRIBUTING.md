@@ -19,18 +19,18 @@ check whether it is present in `dev` and port only the relevant commits.
 ### Pull request dependencies
 
 Declare the PRs that must merge first on a separate line in the PR description.
-For example, the following declaration waits for both #60 and #61. The short
-graph label is optional. Use `<!-- dependencies: -->` for an independent PR.
+For example, the following declaration waits for both #60 and #61.
+Use `<!-- dependencies: -->` for an independent PR.
 
 ```markdown
-<!-- graph-label: Circular fingerprints -->
 <!-- dependencies: 60, 61 -->
 ```
 
-Keep both lines outside the generated `dependency-status` block. The
+Keep the declaration outside the generated `dependency-status` block. The
 [dependency graph](https://github.com/maxim-papusha/StereoMolGraph/issues/90)
-shows the repository-wide order. Each arrow runs from a prerequisite to a
-dependent PR. On an existing PR, edit the declaration to change that order.
+uses each PR's number and full title. Renaming a PR updates its label on the
+next refresh. Each arrow runs from a prerequisite to a dependent PR.
+Edit the declaration to change the merge order.
 
 Once deployed on `dev`, **Pull request dependencies** refreshes descriptions
 and the tracking issue on PR changes, on a daily schedule and on manual runs.
