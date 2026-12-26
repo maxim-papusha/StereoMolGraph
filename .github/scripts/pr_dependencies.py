@@ -142,6 +142,8 @@ class Graph:
             state = self.state(n)
             if n in self.results:
                 style = self.results[n][0]
+            elif state in ("Open", "Draft"):
+                style = "pending"
             else:
                 style = "merged" if state == "Merged" else "failure"
             label = title(self.prs[n], mermaid=True)
