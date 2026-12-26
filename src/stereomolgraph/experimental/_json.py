@@ -16,6 +16,7 @@ from stereomolgraph import (
 from stereomolgraph.graphs.crg import Change
 from stereomolgraph.periodic_table import SYMBOLS
 from stereomolgraph.stereodescriptors import (
+    Allene,
     AtropBond,
     Octahedral,
     PlanarBond,
@@ -33,6 +34,7 @@ _STAGES = (Change.BROKEN, Change.FLEETING, Change.FORMED)
 
 STEREO_CLASSES: dict[str, type] = {
     "Tetrahedral": Tetrahedral,
+    "Allene": Allene,
     "TrigonalBipyramidal": TrigonalBipyramidal,
     "Octahedral": Octahedral,
     "SquarePlanar": SquarePlanar,
