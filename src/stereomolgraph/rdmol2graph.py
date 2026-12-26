@@ -11,6 +11,7 @@ import rdkit.Chem as Chem  # type: ignore
 
 from stereomolgraph import AtomId, MolGraph, StereoMolGraph
 from stereomolgraph.stereodescriptors import (
+    Allene,
     AtomStereo,
     AtropBond,
     BondStereo,
@@ -20,6 +21,41 @@ from stereomolgraph.stereodescriptors import (
     Tetrahedral,
     TrigonalBipyramidal,
 )
+
+
+def _allene_centers(mol: Chem.Mol) -> set[int]:
+    """Find C=C=C centers with two explicit substituents at each end."""
+    return {
+        atom.GetIdx()
+        for atom in mol.GetAtoms()
+        if atom.GetAtomicNum() == 6
+        and atom.GetDegree() == 2
+        and all(b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds())
+        and all(
+            end.GetAtomicNum() == 6 and end.GetDegree() == 3
+            for end in atom.GetNeighbors()
+        )
+    }
+
+
+def _allene_from_neighbors(
+    center: Chem.Atom, atom_ids: Mapping[int, AtomId], parity: Literal[1, -1] | None
+) -> Allene:
+    """Read the allene substituents in RDKit bond order."""
+    axis = (center, *center.GetNeighbors())
+    if len(axis) != 3 or any(atom.GetAtomicNum() != 6 for atom in axis):
+        raise ValueError("An allene needs a central carbon and two terminal carbons")
+
+    atoms = [atom_ids[atom.GetIdx()] for atom in axis]
+    for end in axis[1:]:
+        if end.GetDegree() != 3:
+            raise ValueError("Each allene terminal atom needs two substituents")
+        atoms.extend(
+            atom_ids[n.GetIdx()]
+            for n in end.GetNeighbors()
+            if n.GetIdx() != center.GetIdx()
+        )
+    return Allene(tuple(atoms), parity)
 
 
 def mol_graph_from_rdmol(
@@ -56,8 +92,8 @@ class RDMol2StereoMolGraph:
         instead of RDKit atom indices. Defaults to ``False``.
     :param lone_pair_stereo: Include stereochemistry that depends on lone
         pairs (if present). Defaults to ``True``.
-    :param resonance: Enumerate resonance structures and merge bond stereo
-        information from them. Defaults to ``True``.
+    :param resonance: Merge bond stereo from resonance structures that preserve
+        the input molecule's allene centers. Defaults to ``True``.
     """
 
     stereo_complete: bool = False
@@ -106,6 +142,7 @@ class RDMol2StereoMolGraph:
             Chem.SetConjugation(resonance_input)
             resonance_input.UpdatePropertyCache(strict=False)
 
+        input_allenes = _allene_centers(rdmol)
         for res_mol in Chem.ResonanceMolSupplier(
             resonance_input,
             flags,
@@ -129,6 +166,9 @@ class RDMol2StereoMolGraph:
                     continue
                 res_mol.UpdatePropertyCache(strict=False)
 
+            if _allene_centers(res_mol) != input_allenes:
+                continue
+
             res_smg = self.smg_from_rdmol(res_mol)
             for bond, bond_stereo in res_smg.bond_stereo.items():
                 if (already_set := smg.get_bond_stereo(bond)) is None:
@@ -144,6 +184,7 @@ class RDMol2StereoMolGraph:
                     Octahedral: 1,
                     PlanarBond: 0,
                     AtropBond: 1,
+                    Allene: 1,
                 }
                 for _atom, atom_stereo in res_smg.atom_stereo.items():
                     if atom_stereo.parity is None:
@@ -185,13 +226,10 @@ class RDMol2StereoMolGraph:
                 id_atom_map[bond.GetEndAtomIdx()],
             )
 
+        allene_centers = _allene_centers(rdmol)
         for atom in rdmol.GetAtoms():
             atom_idx: int = atom.GetIdx()
-
-            neighbors: tuple[int, ...] = tuple(
-                id_atom_map[n.GetIdx()]
-                for n in rdmol.GetAtomWithIdx(atom_idx).GetNeighbors()
-            )
+            neighbors = tuple(id_atom_map[n.GetIdx()] for n in atom.GetNeighbors())
 
             chiral_tag = atom.GetChiralTag()
             hybridization = atom.GetHybridization()
@@ -212,6 +250,20 @@ class RDMol2StereoMolGraph:
                     )
                 else:
                     raise RuntimeError("Tetrahedral stereo must have 3 or 4 neighbors")
+
+            elif atom_idx in allene_centers:
+                permutation = 0
+                if chiral_tag == Chem.ChiralType.CHI_ALLENE and atom.HasProp(
+                    "_chiralPermutation"
+                ):
+                    permutation = atom.GetUnsignedProp("_chiralPermutation")
+                if permutation not in (0, 1, 2):
+                    raise ValueError("Unsupported RDKit allene permutation")
+                parity = (None, 1, -1)[permutation]
+                atom_stereo = _allene_from_neighbors(atom, id_atom_map, parity)
+
+            elif chiral_tag == Chem.ChiralType.CHI_ALLENE:
+                raise ValueError("An allene needs two explicit ligands per end")
 
             elif chiral_tag == Chem.ChiralType.CHI_TETRAHEDRAL or (
                 hybridization == Chem.HybridizationType.SP3 and len(neighbors) == 4
@@ -273,6 +325,10 @@ class RDMol2StereoMolGraph:
 
             begin_idx: int = bond.GetBeginAtomIdx()
             end_idx: int = bond.GetEndAtomIdx()
+
+            # The two double bonds of an allene have no individual E/Z stereo.
+            if begin_idx in allene_centers or end_idx in allene_centers:
+                continue
 
             neighbors_begin: list[int] = [
                 atom.GetIdx()
