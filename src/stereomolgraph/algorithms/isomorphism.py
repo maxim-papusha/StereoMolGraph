@@ -188,7 +188,7 @@ def _index_stereo(graph: MolGraph, stereo_change: bool) -> _StereoIndex:
     return index
 
 
-def _initialize(
+def _sanity_check_and_init(
     g1: MolGraph,
     g2: MolGraph,
     atom_labels: _AtomLabels | None,
@@ -196,31 +196,33 @@ def _initialize(
     stereo_change: bool,
     bond_change: bool,
     *,
+    subgraph: bool = False,
     induced: bool = True,
 ) -> tuple[_Parameters, _State] | None:
     if stereo_change and stereo == "ignore":
         raise ValueError("Stereo changes require stereo matching.")
 
-    if atom_labels is None:
-        labels1, labels2 = label_hash(g1), label_hash(g2)
-    else:
+    if atom_labels is not None:
         labels1, labels2 = atom_labels
         if len(labels1) != len(g1) or len(labels2) != len(g2):
             raise ValueError("atom_labels must contain one label for each atom.")
+
+    if len(g1) > len(g2) or (not subgraph and len(g1) != len(g2)):
+        return None
+
+    g1_nbrhd = g1.neighbors
+    g2_nbrhd = g2.neighbors
+    g1_degree = {a: len(n_set) for a, n_set in g1_nbrhd.items()}
+    g2_degree = {a: len(n_set) for a, n_set in g2_nbrhd.items()}
+    if induced and len(g1) == len(g2):
+        if sorted(g1_degree.values()) != sorted(g2_degree.values()):
+            return None
+
+    if atom_labels is None:
+        labels1, labels2 = label_hash(g1), label_hash(g2)
     g1_labels = dict(zip(g1.atoms, labels1, strict=True))
     g2_labels = dict(zip(g2.atoms, labels2, strict=True))
     if not Counter(g1_labels.values()) <= Counter(g2_labels.values()):
-        return None
-
-    g1_nbrhd, g2_nbrhd = g1.neighbors, g2.neighbors
-    g1_degree = {a: len(n) for a, n in g1_nbrhd.items()}
-    g2_degree = {a: len(n) for a, n in g2_nbrhd.items()}
-    # Equal-sized induced matches are bijections, even with directional stereo.
-    if (
-        induced
-        and len(g1) == len(g2)
-        and sorted(g1_degree.values()) != sorted(g2_degree.values())
-    ):
         return None
 
     params = _Parameters(
@@ -249,7 +251,7 @@ def vf2pp_all_isomorphisms(
     atom_labels: _AtomLabels | None = None,
     stereo: bool = False,
     stereo_change: bool = False,
-    subgraph: bool | None = None,
+    subgraph: bool = False,
     *,
     bond_change: bool = False,
 ) -> Iterator[dict[AtomId, AtomId]]:
@@ -269,27 +271,23 @@ def vf2pp_all_isomorphisms(
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
-    if subgraph is not None:
+    if subgraph:
         warnings.warn(
-            "The subgraph argument is deprecated. Use vf2pp_all_subgraphs "
-            "for induced subgraphs.",
+            "Use vf2pp_all_subgraphs instead of subgraph=True.",
             DeprecationWarning,
             stacklevel=2,
         )
-        if subgraph:
-            yield from vf2pp_all_subgraphs(
-                g1,
-                g2,
-                atom_labels,
-                stereo="includes" if stereo else "ignore",
-                stereo_change=stereo_change,
-                bond_change=bond_change,
-            )
-            return
-
-    if len(g1) != len(g2):
+        yield from vf2pp_all_subgraphs(
+            g1,
+            g2,
+            atom_labels,
+            stereo="includes" if stereo else "ignore",
+            stereo_change=stereo_change,
+            bond_change=bond_change,
+        )
         return
-    initial = _initialize(
+
+    initial = _sanity_check_and_init(
         g1, g2, atom_labels, "exact" if stereo else "ignore", stereo_change, bond_change
     )
     if initial is not None:
@@ -306,9 +304,9 @@ def vf2pp_all_subgraphs(
     stereo_change: bool = False,
     bond_change: bool = False,
 ) -> Iterator[dict[AtomId, AtomId]]:
-    """Yield injective mappings from pattern to target preserving pattern bonds.
+    """Yield injective atom mappings from pattern to target.
 
-    Both modes allow additional neighbors outside the match.
+    Both modes preserve pattern bonds and allow neighbors outside the match.
 
     :param pattern: Graph whose atoms must all be mapped.
     :param target: Graph to search.
@@ -318,20 +316,20 @@ def vf2pp_all_subgraphs(
     :param stereo: ``"ignore"`` skips stereo. ``"exact"`` requires equality of all
         fully mapped descriptors. ``"includes"`` applies each pattern descriptor's
         ``includes()`` method and allows extra target descriptors.
-    :param stereo_change: Apply the stereo mode to changes at each reaction stage.
-    :param bond_change: Require equal reaction labels on mapped bonds.
+    :param stereo_change: Compare stereo changes by stage. Requires ``"exact"``
+        or ``"includes"``.
+    :param bond_change: Compare reaction labels on pattern bonds.
     """
     if stereo not in ("ignore", "exact", "includes"):
         raise ValueError("stereo must be 'ignore', 'exact' or 'includes'.")
-    if len(pattern) > len(target):
-        return
-    initial = _initialize(
+    initial = _sanity_check_and_init(
         pattern,
         target,
         atom_labels,
         stereo,
         stereo_change,
         bond_change,
+        subgraph=True,
         induced=induced,
     )
     if initial is not None:
@@ -472,19 +470,17 @@ def _subgraph_feasibility(
     mapping, inverted_mapping, frontier1, external1, frontier2, external2 = state
 
     required, available = g1_nbrhd[u], g2_nbrhd[v]
-    if len(required) > len(available):
+    # Only atoms outside an induced match can account for extra neighbors.
+    extra = len(available) - len(required)
+    if extra < 0 or (params.induced and extra > len(g2_nbrhd) - len(g1_nbrhd)):
         return False
 
+    mapped_neighbors = {mapping[n] for n in required if n in mapping}
+    target_neighbors = {n for n in available if n in inverted_mapping}
     if params.induced:
-        # Only atoms outside the image can account for extra target neighbors.
-        if len(available) - len(required) > len(g2_nbrhd) - len(g1_nbrhd):
+        if mapped_neighbors != target_neighbors:
             return False
-        if {mapping[n] for n in required if n in mapping} != {
-            n for n in available if n in inverted_mapping
-        }:
-            return False
-    elif u in required and v not in available:
-        # Candidate selection already checks bonds to previously mapped atoms.
+    elif not mapped_neighbors <= target_neighbors:
         return False
 
     # Frontier neighbors must map to frontier neighbors in both modes.
@@ -496,12 +492,14 @@ def _subgraph_feasibility(
     # Extra edges can put an external pattern neighbor on the target frontier.
     # In that case compare total demand with all available neighbors.
     if params.induced:
-        return Counter(g1_labels[n] for n in required if n in external1) <= Counter(
-            g2_labels[n] for n in available if n in external2
-        )
-    needed.update(g1_labels[n] for n in required if n in external1)
-    offered.update(g2_labels[n] for n in available if n in external2)
-    return needed <= offered
+        required = required & external1
+        available = available & external2
+    else:
+        required = required.difference(mapping)
+        available = available.difference(inverted_mapping)
+    return Counter(g1_labels[n] for n in required) <= Counter(
+        g2_labels[n] for n in available
+    )
 
 
 def _stereo_feasibility(
