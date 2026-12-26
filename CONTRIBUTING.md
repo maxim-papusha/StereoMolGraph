@@ -29,8 +29,12 @@ line or use `<!-- dependencies: -->` for an independent PR.
 **Pull request dependencies** maintains one GitHub Actions comment on each
 open PR and one repository-wide graph in a comment on
 [issue #90](https://github.com/maxim-papusha/StereoMolGraph/issues/90).
-Each arrow points from a prerequisite to its dependent PR. Labels use the
-PR number and full title. The workflow never edits PR or issue descriptions.
+Each PR comment lists direct prerequisites and dependents. The tracker
+highlights PRs with no open prerequisites, including independent drafts.
+Arrows run from prerequisites to dependents. Expand the table for full
+titles and outstanding prerequisites in merge order.
+
+The workflow never edits PR or issue descriptions.
 Edit the declaration in the PR description to change the merge order.
 
 The workflow refreshes on PR changes, daily and on manual runs. It updates
