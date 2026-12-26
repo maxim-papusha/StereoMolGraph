@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- Read older experimental JSON files that use `NonRotatableBond` for `RigidBond33`.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 
