@@ -56,7 +56,7 @@ If you use **StereoMolGraph**, please cite the relevant publication(s):
    [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.5c02523-ffcc00?style=flat-square)](https://doi.org/10.1021/acs.jcim.5c02523)
    [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-StereoMolGraph)
 
-2. M. Papusha and K. Leonhard, “A **Stereochemistry-Aware Circular Algorithm** and Fingerprint for Resonance-Invariant Molecular Representation,” <br>
+2. M. Papusha and K. Leonhard, “A **Stereochemistry-Aware Circular Algorithm** and Fingerprint for Resonance-Invariant Molecular Representation,”
 *ChemRxiv*, 2026, preprint.
    [![DOI](https://img.shields.io/badge/DOI-10.26434%2Fchemrxiv.15002723%2Fv2-ffcc00?style=flat-square)](https://doi.org/10.26434/chemrxiv.15002723/v2)
    [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-CircularStereoAlgorithm)
