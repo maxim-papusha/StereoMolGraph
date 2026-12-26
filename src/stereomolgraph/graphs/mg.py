@@ -17,7 +17,6 @@ from typing_extensions import Self
 
 from stereomolgraph.algorithms.circular import (
     color_refine_mg,
-    label_hash,
     numpy_int_multiset_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
@@ -34,6 +33,8 @@ class MolGraph:
     """
     Graph representing a molecular entity. Nodes represent atoms and edges
     represent bonds. All nodes have an `atom_type` attribute of type `Element`.
+    The optional `isotope` attribute is an integer mass number (0 if unspecified).
+    Atom types and isotope mass numbers both contribute to graph identity.
     The node ids should be integers. The graph is considered equal to another
     graph, iff. they are isomorphic and of the same type.
     """
@@ -63,16 +64,14 @@ class MolGraph:
             self._neighbors = deepcopy(mol_graph._neighbors)
             self._bond_attrs = deepcopy(mol_graph._bond_attrs)
         else:
-            self._atom_attrs = defaultdict(dict)
+            self._atom_attrs = {}
             self._neighbors = defaultdict(set)
-            self._bond_attrs = defaultdict(dict)
+            self._bond_attrs = {}
         self._frozen = frozen
-
 
     def _compute_colors(self) -> np.ndarray:
         """Compute the color refinement array. Override in subclasses."""
-        labels = label_hash(self, atom_labels=("atom_type",))
-        return color_refine_mg(self, atom_labels=labels)
+        return color_refine_mg(self)
 
     def _get_colors(self) -> np.ndarray:
         """Return color array, using cache for frozen graphs."""
@@ -85,9 +84,9 @@ class MolGraph:
         return colors
 
     def _compute_hash(self) -> int:
-        """Compute the graph hash. Override in subclasses."""
+        """Compute the graph hash from its refined atom colors."""
         if self.n_atoms == 0:
-            return hash(self.__class__)
+            return 0
         return int(numpy_int_multiset_hash(self._get_colors()))
 
 
@@ -166,11 +165,16 @@ class MolGraph:
         return tuple([v["atom_type"] for v in self._atom_attrs.values()])
 
     @property
-    def atoms_with_attributes(self) -> Mapping[AtomId, dict[str, Any]]:
-        """
-        :return: Returns all atoms in the MolGraph with their attributes
-        """
-        return MappingProxyType(self._atom_attrs)
+    def isotopes(self) -> tuple[int, ...]:
+        """Isotope mass numbers in atom order, with 0 for unspecified isotopes."""
+        return tuple(attrs.get("isotope", 0) for attrs in self._atom_attrs.values())
+
+    @property
+    def atoms_with_attributes(self) -> Mapping[AtomId, Mapping[str, Any]]:
+        """Read-only atom attributes. Use set_atom_attribute to edit them."""
+        return MappingProxyType(
+            {atom: MappingProxyType(attrs) for atom, attrs in self._atom_attrs.items()}
+        )
 
     @property
     def bonds(self) -> Collection[Bond]:
@@ -180,11 +184,11 @@ class MolGraph:
         return self._bond_attrs.keys()  # type: ignore Dicts keep the order!
 
     @property
-    def bonds_with_attributes(self) -> Mapping[Bond, dict[str, Any]]:
-        """
-        :return: Returns all bonds in the MolGraph with their attributes
-        """
-        return MappingProxyType(self._bond_attrs)
+    def bonds_with_attributes(self) -> Mapping[Bond, Mapping[str, Any]]:
+        """Read-only bond attributes. Use set_bond_attribute to edit them."""
+        return MappingProxyType(
+            {bond: MappingProxyType(attrs) for bond, attrs in self._bond_attrs.items()}
+        )
 
     @property
     def neighbors(self) -> Mapping[AtomId, frozenset[AtomId]]:
@@ -209,16 +213,19 @@ class MolGraph:
         """
         return atom in self._atom_attrs
 
-    def add_atom(self, atom: AtomId, atom_type: int | str | Element, **attr: Any):
-        """Adds atom to the MolGraph
-
-        :param atom: Atom ID
-        :param atom_type: Atom Type
-        """
+    def add_atom(
+        self,
+        atom: AtomId,
+        atom_type: int | str | Element,
+        isotope: int = 0,
+        **attr: Any,
+    ):
+        """Add an atom with an optional isotope mass number (0 if unspecified)."""
         self._check_mutable()
-        atom_type = PERIODIC_TABLE[atom_type]
-
-        self._atom_attrs[atom] = {"atom_type": atom_type, **attr}
+        attrs = {"atom_type": PERIODIC_TABLE[atom_type], **attr}
+        if isotope:
+            attrs["isotope"] = int(isotope)
+        self._atom_attrs[atom] = attrs
 
     def remove_atom(self, atom: AtomId):
         """Removes atom from graph.
@@ -256,19 +263,24 @@ class MolGraph:
         """
         return self._atom_attrs[atom]["atom_type"]
 
-    def set_atom_attribute(self, atom: AtomId, attr: str, value: Any):
-        """
-        sets the Value of the Attribute on Atom.
-        Raises KeyError if atom is not in graph.
+    def get_atom_isotope(self, atom: AtomId) -> int:
+        """Return the isotope mass number or 0 if unspecified.
 
-        :param atom: Atom
-        :param attr: Attribute
-        :param value: Value
-        :raises KeyError: Atom not in graph
-        :raises ValueError: The attribute "atom_type" can only have values of
-                            type Element
+        :raises KeyError: Atom not in graph.
+        """
+        attrs = self._atom_attrs.get(atom)
+        if attrs is None:
+            raise KeyError(atom)
+        return attrs.get("isotope", 0)
+
+    def set_atom_attribute(self, atom: AtomId, attr: str, value: Any):
+        """Set an atom attribute. Setting ``isotope`` to 0 clears the mass number.
+
+        :raises KeyError: Atom not in graph.
+        :raises ValueError: Unknown element for ``atom_type``.
         """
         self._check_mutable()
+        attrs = self._atom_attrs[atom]
         if attr == "atom_type":
             try:
                 value = PERIODIC_TABLE[value]
@@ -277,7 +289,12 @@ class MolGraph:
                     f"'{value}' can not be used as atom_type for "
                     f"{self.__class__.__name__}"
                 )
-        self._atom_attrs[atom][attr] = value
+        elif attr == "isotope":
+            if not value:
+                attrs.pop("isotope", None)
+                return
+            value = int(value)
+        attrs[attr] = value
 
     def delete_atom_attribute(self, atom: AtomId, attr: str):
         """
@@ -495,20 +512,20 @@ class MolGraph:
         :param atoms: Iterable of atom ids to be
         :return: Subgraph
         """
-        new_atoms = set(atoms)
-        atom_attrs = {atom: self._atom_attrs[atom] for atom in atoms}
+        atom_attrs = {atom: self._atom_attrs[atom].copy() for atom in atoms}
+        new_atoms = atom_attrs.keys()
         bond_attrs = {
-            bond: attrs
+            bond: attrs.copy()
             for bond, attrs in self._bond_attrs.items()
-            if new_atoms.issuperset(bond)
+            if new_atoms >= bond
         }
         neighbors = {
-            atom: {n for n in self._neighbors[atom] if n in new_atoms}
+            atom: {n for n in self._neighbors.get(atom, ()) if n in new_atoms}
             for atom in new_atoms
         }
         new_graph = self.__class__()
         new_graph._atom_attrs = atom_attrs
-        new_graph._neighbors = neighbors
+        new_graph._neighbors = defaultdict(set, neighbors)
         new_graph._bond_attrs = bond_attrs
         return new_graph
 
@@ -531,7 +548,8 @@ class MolGraph:
         :return: this object (self) or a new instance of self.__class__
         """
         atom_attrs = {
-            mapping.get(atom, atom): attrs for atom, attrs in self._atom_attrs.items()
+            mapping.get(atom, atom): attrs.copy() if copy else attrs
+            for atom, attrs in self._atom_attrs.items()
         }
         neighbors = {
             mapping.get(atom, atom): {mapping.get(n, n) for n in neighbors}
@@ -539,7 +557,9 @@ class MolGraph:
         }
 
         bond_attrs = {
-            Bond({mapping.get(atom, atom) for atom in bond}): attrs
+            Bond({mapping.get(atom, atom) for atom in bond}): (
+                attrs.copy() if copy else attrs
+            )
             for bond, attrs in self._bond_attrs.items()
         }
         if copy is True:
@@ -549,7 +569,7 @@ class MolGraph:
             new_graph = self
 
         new_graph._atom_attrs = atom_attrs
-        new_graph._neighbors = neighbors
+        new_graph._neighbors = defaultdict(set, neighbors)
         new_graph._bond_attrs = bond_attrs
         return new_graph
 
@@ -574,18 +594,10 @@ class MolGraph:
 
     @classmethod
     def from_rdmol(cls, rdmol: Chem.Mol) -> Self:
-        """
-        Creates a StereoMolGraph from an RDKit Mol object.
-        Implicit Hydrogens are added to the graph.
-        Stereo information is conserved. Double bonds, aromatic bonds and
-        conjugated bonds are interpreted as planar. Atoms with 5 bonding
-        partners are assumed to be TrigonalBipyramidal and allow interchange
-        of the substituents (berry pseudorotation). Atoms with 6 bonding
-        partners are assumed to be octahedral and do not allow interchange of
-        the substituents.
+        """Import elements, isotope mass numbers and connectivity from RDKit.
 
-        :param rdmol: RDKit Mol object
-        :return: StereoMolGraph
+        Only explicit atoms are imported. Use ``Chem.AddHs`` first to include
+        implicit hydrogens and ``StereoMolGraph.from_rdmol`` to import stereo.
         """
         from stereomolgraph.rdmol2graph import mol_graph_from_rdmol
 
@@ -639,8 +651,12 @@ class MolGraph:
         """
         new_graph = cls()
         for mol_graph in mol_graphs:
-            new_graph._atom_attrs.update(mol_graph._atom_attrs)
-            new_graph._bond_attrs.update(mol_graph._bond_attrs)
+            new_graph._atom_attrs.update(
+                (atom, attrs.copy()) for atom, attrs in mol_graph._atom_attrs.items()
+            )
+            new_graph._bond_attrs.update(
+                (bond, attrs.copy()) for bond, attrs in mol_graph._bond_attrs.items()
+            )
 
             for atom, neighbors in mol_graph._neighbors.items():
                 new_graph._neighbors[atom].update(neighbors)

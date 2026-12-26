@@ -78,11 +78,19 @@ def sample_scrg(data_path: Path) -> StereoCondensedReactionGraph:
 
 
 def test_json_roundtrip_molgraph(sample_molgraph: MolGraph) -> None:
+    sample_molgraph.set_atom_attribute(0, "isotope", 13)
+    sample_molgraph.set_atom_attribute(0, "charge", -1)
+    sample_molgraph.set_bond_attribute(0, 1, "bond_order", 1)
+
     serialized = JSONHandler.json_serialize(sample_molgraph)
+    payload = json.loads(serialized)["MolGraph"]
+    assert payload["Atoms"][:2] == [[0, "C", 13], [1, "H"]]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, MolGraph)
     assert deserialized == sample_molgraph
+    assert deserialized.atoms_with_attributes == sample_molgraph.atoms_with_attributes
+    assert deserialized.bonds_with_attributes == sample_molgraph.bonds_with_attributes
 
 
 def test_json_roundtrip_stereo_molgraph(
@@ -102,6 +110,8 @@ def test_json_roundtrip_planar_bond_with_null_atoms(
     smg.set_bond_stereo(PlanarBond((0, None, 4, 5, 7, None), 0))
 
     serialized = JSONHandler.json_serialize(smg)
+    payload = json.loads(serialized)["StereoMolGraph"]
+    assert [bond for bond, _ in payload["Bond Stereo"]] == [[4, 5]]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, StereoMolGraph)
@@ -136,7 +146,11 @@ def test_json_roundtrip_rigid_bond33() -> None:
 def test_json_roundtrip_condensed_reaction_graph(
     sample_crg: CondensedReactionGraph,
 ) -> None:
+    sample_crg.add_fleeting_bond(0, 3)
     serialized = JSONHandler.json_serialize(sample_crg)
+    payload = json.loads(serialized)["CondensedReactionGraph"]
+    assert payload["Fleeting Bonds"] == [[0, 3]]
+    assert [0, 3] not in payload["Bonds"]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, CondensedReactionGraph)
@@ -149,6 +163,10 @@ def test_json_roundtrip_stereo_condensed_reaction_graph(
     sample_scrg: StereoCondensedReactionGraph,
 ) -> None:
     serialized = JSONHandler.json_serialize(sample_scrg)
+    payload = json.loads(serialized)["StereoCondensedReactionGraph"]
+    assert [atom for atom, _ in payload["Atom Stereo"]] == [7]
+    assert [atom for atom, _ in payload["Atom Stereo Changes"]] == [1, 3]
+    assert [bond for bond, _ in payload["Bond Stereo Changes"]] == [[1, 3]]
     deserialized = JSONHandler.json_deserialize(serialized)
 
     assert isinstance(deserialized, StereoCondensedReactionGraph)
@@ -168,6 +186,12 @@ def test_json_roundtrip_stereo_condensed_reaction_graph(
             deserialized.bond_stereo_changes[bond].keys()
             == sample_scrg.bond_stereo_changes[bond].keys()
         )
+
+    for section in ("Atom Stereo", "Atom Stereo Changes"):
+        payload[section] = dict(payload[section])
+    legacy = json.dumps({"StereoCondensedReactionGraph": payload})
+    restored = JSONHandler.json_deserialize(legacy)
+    assert JSONHandler.json_serialize(restored) == serialized
 
 
 def test_json_roundtrip_from_dict(sample_molgraph: MolGraph) -> None:

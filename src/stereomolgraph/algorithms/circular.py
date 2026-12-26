@@ -28,39 +28,26 @@ def _numpy_int_tuple_hash(
     arr: np.ndarray[tuple[int, ...], np.dtype[np.int64]],
     out: None | np.ndarray[tuple[Literal[1], ...], np.dtype[np.int64]] = None,
 ) -> np.ndarray:
-    """
-    Mimics the python SipHash hashing function for tuples of integers
-    with numpy int64 arrays.
-
-    def SipHash(arr_slice):
-        h = 0x345678
-        mult = 1000003
-        length = len(arr_slice)
-        for i in range(1, length + 1):
-            h = (h ^ arr_slice[i-1]) * mult
-            mult += 82520 + 2 * (length - i)
-        return h + 97531
-    """
-    # overflow is an expected behavior in this case
+    """Hash integer tuples along the last axis using signed 64-bit arithmetic."""
     with np.errstate(over="ignore"):
-        arr_shape = arr.shape
-        length = arr_shape[-1]
-        if out is None:
-            output = np.full(arr_shape[:-1], 0x345678, dtype=np.int64)
-        else:
+        length = arr.shape[-1]
+        single = arr.ndim == 1
+        if out is not None:
             output = out
             output.fill(0x345678)
+        elif single:
+            output = np.int64(0x345678)
+        else:
+            output = np.full(arr.shape[:-1], 0x345678, dtype=np.int64)
 
-        n = 82518 + 2 * length
-        m = range(n, n - 2 * (length - 1), -2)
-        mults = itertools.accumulate(m, initial=1000003)
-
-        for idx, mult in enumerate(mults):
-            output ^= arr[..., idx]
+        mult = 1000003
+        for idx in range(length):
+            output ^= arr[idx] if single else arr[..., idx]
             output *= mult
+            mult += 82518 + 2 * (length - idx)
 
         output += 97531
-        return output
+        return np.asarray(output)
 
 
 def numpy_int_multiset_hash(
@@ -77,44 +64,51 @@ def numpy_int_multiset_hash(
 
 def label_hash(
     mg: MolGraph,
-    atom_labels: Collection[str] = ("atom_type",),
+    atom_labels: Collection[str] = ("atom_type", "isotope"),
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    """Generates a hash for each atom based on choosen attributes.
+    """Generate initial atom labels with isotope mass numbers by default.
 
-    :param mg: MolGraph object containing the atoms.
-    :param atom_labels: Iterable of attribute names to use for hashing.
+    Pass ``("atom_type",)`` for element-only labels. Custom attribute values
+    must fit in a signed 64-bit integer. Missing attributes and ``None``
+    are equivalent and distinct from zero.
     """
-    if atom_labels == ("atom_type",):
-        atom_hash = mg.atom_types
-    else:
-        atom_hash = [
-            hash(
-                frozenset(
-                    (attr, mg.get_atom_attribute(atom, attr)) for attr in atom_labels
-                )
-            )
-            for atom in mg.atoms
-        ]
-    return np.array(atom_hash, dtype=np.int64)
+    labels = frozenset(atom_labels)
+    if labels == {"atom_type"}:
+        return np.array(mg.atom_types, dtype=np.int64)
+    if labels == {"atom_type", "isotope"}:
+        # An odd stride above all atomic numbers also mixes masses into low bits.
+        elements = np.asarray(mg.atom_types, dtype=np.int64)
+        masses = np.asarray(mg.isotopes, dtype=np.int64)
+        return elements + 127 * masses
+
+    # Pair each value with a presence flag so no integer is reserved for None.
+    values = np.zeros((mg.n_atoms, 2 * len(labels)), dtype=np.int64)
+    for column, name in enumerate(sorted(labels)):
+        for row, atom in enumerate(mg.atoms):
+            value = mg.get_atom_attribute(atom, name)
+            if value is None:
+                continue
+            if not isinstance(value, (int, np.integer)):
+                raise TypeError(f"Atom label {name!r} must be an integer")
+            values[row, 2 * column] = 1
+            values[row, 2 * column + 1] = int(value)
+    return _numpy_int_tuple_hash(values)
 
 
 def circular_generator(
     mg: MolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Color refinement algorithm for MolGraph.
+    """Yield atom labels at each round of connectivity refinement (1-WL).
 
-    This algorithm refines the atom coloring based on their connectivity.
-    Identical to the Weisfeiler-Lehman (1-WL) algorithm.
-
-    :param mg: MolGraph object containing the atoms and their connectivity.
-    :param max_iter: Maximum number of iterations for refinement.
-        Default is None, which means it will run until convergence."""
+    Initial labels encode element and isotope unless ``atom_labels`` is supplied
+    in graph atom order. The input array is copied.
+    """
     n_atoms = len(mg.atoms)
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
 
-    atom_hash = label_hash(mg, ("atom_type",)) if atom_labels is None else atom_labels
+    atom_hash = label_hash(mg) if atom_labels is None else atom_labels.copy()
     atom_hash_view = atom_hash.view()
     atom_hash_view.setflags(write=False)
     yield atom_hash_view
@@ -173,6 +167,9 @@ def circular_stereo_generator(
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
     """Run the Stereochemistry-Aware Circular Algorithm for StereoMolGraph.
 
+    Initial labels encode element and isotope unless ``atom_labels`` is supplied
+    in graph atom order. Stereo contributes from radius 1.
+
     See :cite:`papusha2026circular`.
     """
 
@@ -180,9 +177,7 @@ def circular_stereo_generator(
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
 
-    init_atom_hash = (
-        label_hash(smg, ("atom_type",)) if atom_labels is None else atom_labels
-    )
+    init_atom_hash = label_hash(smg) if atom_labels is None else atom_labels
     atom_hash = np.append(init_atom_hash, 0)  # 0 for "None" in Stereo.atoms
 
     atom_hash_view = atom_hash[:-1].view()
@@ -427,6 +422,9 @@ def _reaction_generator(
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
     max_iter: int | None = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
+    if atom_labels is None:
+        atom_labels = label_hash(graph)
+
     if hasattr(graph, "atom_stereo_changes") and hasattr(graph, "bond_stereo_changes"):
         ts = cast("StereoCondensedReactionGraph", graph).ts(
             infer_non_fleeting_stereo=False
@@ -584,18 +582,13 @@ def color_refine_scrg(
 
 def color_refine_hash_mg(graph: MolGraph) -> int:
     """Color-refined hash for plain `MolGraph` objects."""
-    initial_color_array = np.array(graph.atom_types, dtype=np.int64)
-    color_array = color_refine_mg(graph, atom_labels=initial_color_array)
+    color_array = color_refine_mg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
 
 def color_refine_hash_smg(graph: StereoMolGraph) -> int:
-    """Color-refined hash for `StereoMolGraph` objects.
-
-    Drops the extra sentinel slot the stereo generator appends.
-    """
-    initial_color_array = np.array(graph.atom_types, dtype=np.int64)
-    color_array = color_refine_smg(graph, atom_labels=initial_color_array)
+    """Color-refined hash for `StereoMolGraph` objects."""
+    color_array = color_refine_smg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
 
@@ -630,18 +623,17 @@ def circular_fingerprint(
     accumulate: bool = True,
     include_hydrogens: bool = False,
 ) -> np.ndarray:
-    """Build a circular fingerprint for a molecular graph.
+    """Build a circular fingerprint from element and isotope labels.
 
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    Radius 0 contains the initial labels. Hydrogen isotopes contribute to
+    neighboring environments even when hydrogen centers are excluded.
 
     :param graph: Molecular graph to fingerprint.
     :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
+    :param n_bits: Length of the folded fingerprint. Use ``0`` or ``None``
+        to return unfolded integer identifiers.
+    :param count: Count occurrences. If false, return a binary fingerprint
+        or unique identifiers for unfolded output.
     :param accumulate: Whether to include identifiers from all radii up to
         ``radius`` instead of only the final radius.
     :param include_hydrogens: Whether to include hydrogen-centered
@@ -656,9 +648,7 @@ def circular_fingerprint(
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
+        non_hydrogens = np.asarray(graph.atom_types) != 1
         for _, colors in zip(range(radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])
@@ -682,18 +672,17 @@ def circular_stereo_fingerprint(
     accumulate: bool = True,
     include_hydrogens: bool = False,
 ) -> np.ndarray:
-    """Build a circular stereo fingerprint for a molecular graph.
+    """Build a circular stereo fingerprint from element and isotope labels.
 
-    If ``accumulate`` is ``True``, identifiers from every radius up to the
-    requested radius are included. Otherwise, only the last radius is used.
-    If ``include_hydrogens`` is ``False``, atom environments centered on
-    hydrogens are excluded.
+    The first included radius is 1. Hydrogen isotopes contribute to
+    neighboring environments even when hydrogen centers are excluded.
 
     :param graph: Molecular graph to fingerprint.
     :param radius: Maximum refinement radius to include.
-    :param n_bits: Length of the folded fingerprint. If ``0`` or ``None``,
-        return the unique integer identifiers instead of a folded bit/count vector.
-    :param count: If ``True``, all unique values are used once.
+    :param n_bits: Length of the folded fingerprint. Use ``0`` or ``None``
+        to return unfolded integer identifiers.
+    :param count: Count occurrences. If false, return a binary fingerprint
+        or unique identifiers for unfolded output.
     :param accumulate: Whether to include identifiers from all radii up to
         ``radius`` instead of only the final radius.
     :param include_hydrogens: Whether to include hydrogen-centered
@@ -701,7 +690,7 @@ def circular_stereo_fingerprint(
     """
     gen = circular_stereo_generator(graph)
 
-    # Skip iteration 0 (atom types only) — start from radius 1
+    # Start at radius 1, where stereo first contributes to the labels.
     next(gen)
 
     all_colors: Sequence[np.ndarray] = [] if accumulate else deque([], maxlen=1)
@@ -711,9 +700,7 @@ def circular_stereo_fingerprint(
             all_colors.append(colors.copy() if accumulate else colors)
 
     elif not include_hydrogens:
-        non_hydrogens = np.array(
-            [i for i, atom_type in enumerate(graph.atom_types) if atom_type != 1]
-        )
+        non_hydrogens = np.asarray(graph.atom_types) != 1
         for _, colors in zip(range(1, radius + 1), gen):
             # colors is always copied because of fancy indexing
             all_colors.append(colors[non_hydrogens])
