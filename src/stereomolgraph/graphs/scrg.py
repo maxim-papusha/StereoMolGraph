@@ -4,15 +4,11 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Generic, Optional
+from typing import TYPE_CHECKING, Generic, Optional
 
 from typing_extensions import Self, TypeVar, override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_scrg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
+from stereomolgraph.algorithms.circular import color_refine_scrg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance, GeometryProtocol
 from stereomolgraph.graphs.crg import Change, CondensedReactionGraph
@@ -26,6 +22,9 @@ from stereomolgraph.stereodescriptors import (
 from stereomolgraph.xyz2graph import (
     stero_from_geometry,
 )
+
+if TYPE_CHECKING:
+    import numpy as np
 
 S = TypeVar("S", bound="Stereo")
 
@@ -62,14 +61,7 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
-        return color_refine_scrg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        return int(numpy_int_multiset_hash(self._get_colors()))
+        return color_refine_scrg(self)
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -235,7 +227,8 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         """
         Returns the reactant of the reaction
 
-        :param keep_attributes: If attributes should be kept , defaults to True
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         :return: reactant
         """
 
@@ -259,7 +252,8 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         """
         Returns the product of the reaction
 
-        :param keep_attributes: If attributes should be kept, defaults to True
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         :return: product
         """
         product = StereoMolGraph(super().product(keep_attributes=keep_attributes))
@@ -448,12 +442,14 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
         """Creates a StereoCondensedReactionGraph from reactant and product
         StereoMolGraphs.
 
-        StereoCondensedReactionGraph  is constructed from bond changes from
-        reactant to the product. The atoms order and atom types of the reactant
-        and product have to be the same.
+        StereoCondensedReactionGraph is constructed from bond changes from
+        reactant to product. Reactant, product and transition state must have
+        the same atom IDs, with matching elements and isotope mass numbers.
 
         :param reactant_graph: reactant of the reaction
         :param product_graph: product of the reaction
+        :param ts_graph: optional transition-state graph
+        :raises ValueError: Atom identities differ between the input graphs.
         :return: StereoCondensedReactionGraph
         """
 

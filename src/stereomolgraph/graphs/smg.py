@@ -8,11 +8,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 import numpy as np
 from typing_extensions import override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_smg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
+from stereomolgraph.algorithms.circular import color_refine_smg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import AtomId, Bond, MolGraph
@@ -68,15 +64,7 @@ class StereoMolGraph(MolGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type",))
-        return color_refine_smg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        else:
-            return int(numpy_int_multiset_hash(self._get_colors()))
+        return color_refine_smg(self)
 
 
     @override
@@ -329,10 +317,8 @@ class StereoMolGraph(MolGraph):
         lone_pair_stereo: bool = True,
     ) -> Self:
         """
-        Creates a StereoMolGraph from an RDKit Mol object.
-        All hydrogens have to be explicit.
-        Stereo information is conserved for tetrahedral atoms and
-        double bonds.
+        Import connectivity, isotope mass numbers and stereochemistry from
+        RDKit. Make hydrogens explicit before conversion with ``Chem.AddHs``.
 
         :param rdmol: RDKit Mol object
         :param stereo_complete: If True, we assume that the stereochemistry

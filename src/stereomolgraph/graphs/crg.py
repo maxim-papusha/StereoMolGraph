@@ -5,11 +5,7 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import override
 
-from stereomolgraph.algorithms.circular import (
-    color_refine_crg,
-    label_hash,
-    numpy_int_multiset_hash,
-)
+from stereomolgraph.algorithms.circular import color_refine_crg
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import Bond, MolGraph
@@ -22,6 +18,8 @@ if TYPE_CHECKING:
     from typing_extensions import Self
 
     from stereomolgraph.coords import GeometryProtocol
+    from stereomolgraph.graphs.mg import AtomId
+    from stereomolgraph.periodic_table import Element
 
 
 class Change(Enum):
@@ -49,15 +47,7 @@ class CondensedReactionGraph(MolGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
-        return color_refine_crg(self, atom_labels=labels)
-
-    @override
-    def _compute_hash(self) -> int:
-        if self.n_atoms == 0:
-            return hash(self.__class__)
-        else:
-            return int(numpy_int_multiset_hash(self._get_colors()))
+        return color_refine_crg(self)
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -202,60 +192,40 @@ class CondensedReactionGraph(MolGraph):
         return active_atoms
 
     def reactant(self, keep_attributes: bool = True) -> MolGraph:
-        """Reactant of the reaction
+        """Return the reactant with unchanged and broken bonds.
 
-        Creates the reactant of the reaction.
-        Formed bonds are not present in the reactant.
-
-        :param keep_attributes: attributes on atoms and bonds to be kept,
-                                defaults to True
-        :return: Reactant of the reaction
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         """
-        product = MolGraph()
-        for atom in self.atoms:
-            if keep_attributes is True:
-                attrs = self._atom_attrs[atom]
-            else:
-                attrs = {"atom_type": self._atom_attrs[atom]["atom_type"]}
-            product.add_atom(atom, **attrs)
-        for bond in self.bonds:
-            bond_reaction = self._bond_attrs[bond].get("reaction", None)
-            if bond_reaction is None or bond_reaction == Change.BROKEN:
-                if keep_attributes is True:
-                    attrs = self._bond_attrs[bond].copy()
-                    attrs.pop("reaction", None)
-                else:
-                    attrs = {}
-                product.add_bond(*bond, **attrs)
-        return product
+        return self._reaction_side(Change.BROKEN, keep_attributes)
 
     def product(self, keep_attributes: bool = True) -> MolGraph:
-        """Product of the reaction
+        """Return the product with unchanged and formed bonds.
 
-        Creates the product of the reaction.
-        Broken bonds are not present in the product.
-
-        :param keep_attributes: attributes on atoms and bonds to be kept,
-                                defaults to True
-        :return: Product of the reaction
+        :param keep_attributes: Keep extra atom and bond attributes.
+            Elements and isotopes are always retained.
         """
-        product = MolGraph()
-        for atom in self.atoms:
-            if keep_attributes is True:
-                attrs = self._atom_attrs[atom]
+        return self._reaction_side(Change.FORMED, keep_attributes)
+
+    def _reaction_side(
+        self, included_change: Change, keep_attributes: bool
+    ) -> MolGraph:
+        graph = MolGraph()
+        for atom, attrs in self._atom_attrs.items():
+            if keep_attributes:
+                graph._atom_attrs[atom] = attrs.copy()
             else:
-                attrs = {"atom_type": self._atom_attrs[atom]["atom_type"]}
-            product.add_atom(atom, **attrs)
-        for bond in self.bonds:
-            bond_reaction = self._bond_attrs[bond].get("reaction", None)
-            if bond_reaction is None or bond_reaction == Change.FORMED:
-                if keep_attributes is True:
-                    attrs = self._bond_attrs[bond].copy()
-                    attrs.pop("reaction", None)
-                else:
-                    attrs = {}
-                product.add_bond(*bond, **attrs)
-        return product
+                graph.add_atom(
+                    atom, attrs["atom_type"], isotope=attrs.get("isotope", 0)
+                )
+
+        for bond, attrs in self._bond_attrs.items():
+            if attrs.get("reaction") in (None, included_change):
+                graph.add_bond(*bond)
+                if keep_attributes:
+                    graph._bond_attrs[bond].update(attrs)
+                    graph._bond_attrs[bond].pop("reaction", None)
+        return graph
 
     def ts(self) -> MolGraph:
         return MolGraph(self)
@@ -297,23 +267,33 @@ class CondensedReactionGraph(MolGraph):
     ) -> Self:
         """Creates a CondensedReactionGraph from reactant and product MolGraphs
 
-        CondensedReactionGraph  is constructed from bond changes from reactant
-        to the product. The atoms order and atom types of the reactant and
-        product have to be the same.
+        CondensedReactionGraph is constructed from bond changes from reactant
+        to product. Reactant, product and transition state must have the same
+        atom IDs, with matching elements and isotope mass numbers at each ID.
 
         :param reactant_graph: reactant of the reaction
         :param product_graph: product of the reaction
+        :param ts_graph: optional transition-state graph
+        :raises ValueError: Atom identities differ between the input graphs.
         :return: CondensedReactionGraph
         """
 
-        r_id_type = set(zip(reactant_graph.atoms, reactant_graph.atom_types))
-        p_id_type = set(zip(product_graph.atoms, product_graph.atom_types))
-        assert r_id_type == p_id_type
+        def atom_identities(graph: MolGraph) -> dict[AtomId, tuple[Element, int]]:
+            return {
+                atom: (graph.get_atom_type(atom), graph.get_atom_isotope(atom))
+                for atom in graph.atoms
+            }
+
+        reactant_atoms = atom_identities(reactant_graph)
+        for graph in (product_graph, ts_graph):
+            if graph is not None and atom_identities(graph) != reactant_atoms:
+                raise ValueError(
+                    "Reaction graphs must match in atom IDs, elements and isotopes"
+                )
 
         crg = cls()
-
-        for atom, atom_type in zip(reactant_graph.atoms, reactant_graph.atom_types):
-            crg.add_atom(atom, atom_type)
+        for atom, (atom_type, isotope) in reactant_atoms.items():
+            crg.add_atom(atom, atom_type, isotope=isotope)
 
         bonds = set(reactant_graph.bonds) | set(product_graph.bonds)
 
@@ -326,10 +306,6 @@ class CondensedReactionGraph(MolGraph):
                 crg.add_formed_bond(*bond)
 
         if ts_graph is not None:
-            ts_id_type = set(zip(ts_graph.atoms, ts_graph.atom_types))
-            assert r_id_type == ts_id_type
-            assert p_id_type == ts_id_type
-
             assert set(ts_graph.bonds).issuperset(bonds), (
                 "TS graph has to contain all bonds from reactant and product"
             )
