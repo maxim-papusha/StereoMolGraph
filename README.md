@@ -15,7 +15,7 @@ StereoMolGraph (SMG) is a library for graph representation of molecules and reac
 
 - Graph types for molecules and reactions (with/without stereo and stereo changes)
 - Includes non tetrahedral stereocenters and changing stereochemistry in reactions
-- Fast approximate hashing via Weisfeiler–Lehman color refinement
+- Fast hashing using Circular Stereo Hash
 - Robust equality/isomorphism via a VF2++-style algorithm extended for stereochemistry and reactions
 - Bidirectional conversion from / to RDKit
 - Construction from 3D coordinates with automatic local stereo inference
@@ -44,24 +44,68 @@ pip install stereomolgraph
 
 ## Feedback and support
 
-Bug reports are welcome — please open an issue on GitHub.
-Technical questions and feature requests can be added as discussions.
-
-Issues:
-- Bugreports: https://github.com/maxim-papusha/StereoMolGraph/issues
-
-Discussions:
-- Q&A: https://github.com/maxim-papusha/StereoMolGraph/discussions/new?category=q-a
-- Ideas: https://github.com/maxim-papusha/StereoMolGraph/discussions/new?category=ideas
+Bug reports, feature requests, and questions are welcome through
+[GitHub Issues](https://github.com/maxim-papusha/StereoMolGraph/issues).
 
 
-## Citation
+## Citations
 
-If you use StereoMolGraph in your work, please cite the corresponding paper:
+If you use **StereoMolGraph**, please cite the relevant publication(s):
 
-[![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.5c02523-ffcc00?style=flat-square)](https://doi.org/10.1021/acs.jcim.5c02523)
+1. M. Papusha and K. Leonhard, “**StereoMolGraph**: Stereochemistry-Aware Molecular and Reaction Graphs,” <br> *J. Chem. Inf. Model.*, 2026, *66*, 3830–3839. <br>
+   [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.5c02523-ffcc00?style=flat-square)](https://doi.org/10.1021/acs.jcim.5c02523)
+   [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-StereoMolGraph)
 
-[![DOI](https://img.shields.io/badge/DOI-10.26434%2Fchemrxiv.15002723%2Fv1-ffcc00?style=flat-square)](https://doi.org/10.26434/chemrxiv.15002723/v1)
+2. M. Papusha and K. Leonhard, “A **Stereochemistry-Aware Circular Algorithm** and Fingerprint for Resonance-Invariant Molecular Representation,” <br>
+*ChemRxiv*, 2026, preprint. <br>
+   [![DOI](https://img.shields.io/badge/DOI-10.26434%2Fchemrxiv.15002723%2Fv2-ffcc00?style=flat-square)](https://doi.org/10.26434/chemrxiv.15002723/v2)
+   [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-CircularStereoAlgorithm)
+
+3. M. Papusha, A. V. Copan, B. Rotavera, and K. Leonhard, “**Symmetry Numbers**: A Flexible Approach for Molecules and Transition States,” <br> *J. Phys. Chem. A*, 2026, *130* (49), 10104–10113. <br>
+   [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jpca.6c04361-ffcc00?style=flat-square)](https://doi.org/10.1021/acs.jpca.6c04361)
+   [![Reproducibility](https://img.shields.io/badge/Reproducibility-Code-181717?style=flat-square\&logo=github\&logoColor=white)](https://github.com/maxim-papusha/Experiments-SymmetryNumbers)
+
+
+<details>
+<summary><strong>BibTeX entries</strong></summary>
+
+```bibtex
+@article{Papusha2026StereoMolGraph,
+  author  = {Papusha, Maxim and Leonhard, Kai},
+  title   = {{StereoMolGraph}: Stereochemistry-Aware Molecular and Reaction Graphs},
+  journal = {Journal of Chemical Information and Modeling},
+  year    = {2026},
+  volume  = {66},
+  number  = {7},
+  pages   = {3830--3839},
+  doi     = {10.1021/acs.jcim.5c02523},
+}
+
+@article{Papusha2026CircularStereoAlgorithm,
+  author  = {Papusha, Maxim and Leonhard, Kai},
+  title   = {A Stereochemistry-Aware Circular Algorithm and Fingerprint for
+             Resonance-Invariant Molecular Representation},
+  journal = {ChemRxiv},
+  year    = {2026},
+  note    = {Preprint},
+  doi     = {10.26434/chemrxiv.15002723/v2},
+}
+
+@article{Papusha2026SymmetryNumbers,
+  author = {Papusha, Maxim and Copan, Andreas V. and
+            Rotavera, Brandon and Leonhard, Kai},
+  title  = {Symmetry Numbers: A Flexible Approach for Molecules
+            and Transition States},
+  journal = {The Journal of Physical Chemistry A},
+  year    = {2026},
+  volume  = {130},
+  number  = {49},
+  pages   = {10104--10113},
+  doi     = {10.1021/acs.jpca.6c04361},
+}
+```
+
+</details>
 
 
 ## License

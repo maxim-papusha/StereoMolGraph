@@ -27,13 +27,10 @@ Stereochemistry-Aware Molecular and Reaction Graphs
 .. |doi| image:: https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.5c02523-ffcc00?style=flat-square
    :target: https://doi.org/10.1021/acs.jcim.5c02523
 
-.. |docs| image:: https://img.shields.io/badge/Documentation-docs-4C6A92?style=flat-square&logo=readthedocs&logoColor=white
-   :target: https://stereomolgraph.readthedocs.io
-
 .. |github| image:: https://img.shields.io/badge/GitHub-repository-2F3E46?style=flat-square&logo=github&logoColor=white
    :target: https://github.com/maxim-papusha/StereoMolGraph
 
-|pypi| |python| |license| |tests| |docs| |github|  |doi|
+|pypi| |python| |license| |tests| |github|  |doi|
 
 Welcome to the documentation for **StereoMolGraph**.
 
@@ -52,23 +49,16 @@ Magic Methods
 
 StereoMolGraph implements the following magic methods:
 
-* ``__eq__``: based on :doc:`graph isomorphism </reference/algorithms/isomorphism>` and stereochemical equivalence [#smg]_.
-* ``__hash__``: based on Circular Stereo Algorithm [#csa]_.
+* ``__eq__``: based on :doc:`graph isomorphism </reference/algorithms/isomorphism>` and stereochemical equivalence :cite:`papusha2026stereomolgraph`
+* ``__hash__``: based on the Stereochemistry-Aware Circular Algorithm :cite:`papusha2026circular`
 
-Citation
-========
+Citations
+=========
 
-If you use StereoMolGraph in your work, please cite:
+If you use StereoMolGraph, please cite the relevant publication(s):
 
-.. [#smg] Maxim Papusha and Kai Leonhard,
-   *StereoMolGraph: Stereochemistry-Aware Molecular and Reaction Graphs*,
-   *J. Chem. Inf. Model.* **2026**,
-   `DOI: 10.1021/acs.jcim.5c02523 <https://doi.org/10.1021/acs.jcim.5c02523>`_
-
-.. [#csa] Maxim Papusha and Kai Leonhard,
-   *Circular Stereo Algorithm and Fingerprint for Chiral Resonance Invariant Molecular Representations*,
-   *ChemRxiv* **2026**,
-   `DOI: 10.26434/chemrxiv.15002723/v1 <https://doi.org/10.26434/chemrxiv.15002723/v1>`_
+.. bibliography::
+   :all:
 
 .. toctree::
    :maxdepth: 1

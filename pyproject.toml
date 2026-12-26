@@ -10,7 +10,7 @@ stereomolgraph = ["py.typed"]
 
 [project]
 name = "StereoMolGraph"
-version = "0.0.21b"
+version = "0.0.22b"
 readme = "README.md"
 requires-python = ">=3.10"
 
@@ -28,6 +28,7 @@ maintainers = [
 authors = [
   {name = "Maxim Papusha", email = "maxim.papusha@ltt.rwth-aachen.de"},
   {name = "Florian Solbach", email = "florian.solbach@ltt.rwth-aachen.de"}, 
+  {name = "Andreas Victor Copan", email = "avcopan@uga.edu"},
 ]
 
 classifiers = [
@@ -63,7 +64,8 @@ docs = ["rdkit>=2022.9.1,<2025",
        "myst-nb",
        "sphinx-autodoc-typehints",
        "sphinx-copybutton",
-       "sphinx-design"]
+       "sphinx-design",
+       "sphinxcontrib-bibtex"]
 
 dev = ["pytest>=7.1.2",
        "hypothesis",

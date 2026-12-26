@@ -1,32 +1,28 @@
-from __future__ import annotations
+"""
+Experimental functionality for StereoMolGraph.
 
-from stereomolgraph import (
-    AtomId,
-    Bond,
-    CondensedReactionGraph,
-    MolGraph,
-    StereoCondensedReactionGraph,
-    StereoMolGraph,
-)
-from stereomolgraph.algorithms.circular import color_refine_smg
-from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
+.. warning::
+
+   This module contains **experimental** features. The interfaces may
+   change without notice between versions. Use at your own risk.
+"""
+
 from stereomolgraph.experimental._isomers import (
     generate_fleeting_stereoisomers,
     generate_stereoisomers,
 )
-from stereomolgraph.experimental._json import STEREO_CLASSES, JSONHandler
+from stereomolgraph.experimental._json import JSONHandler
 from stereomolgraph.experimental._rsmiles import (
     RSMILES2StereoCondensedReactionGraph,
     crg_from_rsmiles,
     scrg_from_rsmiles,
 )
-from stereomolgraph.graphs.crg import Change
-from stereomolgraph.periodic_table import SYMBOLS
-from stereomolgraph.stereodescriptors import (
-    AtropBond,
-    Octahedral,
-    PlanarBond,
-    SquarePlanar,
-    Tetrahedral,
-    TrigonalBipyramidal,
-)
+
+__all__ = [
+    "generate_fleeting_stereoisomers",
+    "generate_stereoisomers",
+    "JSONHandler",
+    "RSMILES2StereoCondensedReactionGraph",
+    "crg_from_rsmiles",
+    "scrg_from_rsmiles",
+]

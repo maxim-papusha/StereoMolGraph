@@ -303,9 +303,7 @@ def vf2pp_all_isomorphisms(
     stereo_change: bool = False,
     subgraph: bool = False,
 ) -> Iterator[dict[AtomId, AtomId]]:
-    r"""Find all isomorphisms between two graphs.
-
-    Defined in: https://doi.org/10.1021/acs.jcim.5c02523
+    r"""Find all isomorphisms between two graphs :cite:`papusha2026stereomolgraph`.
 
     :param g1: First graph
     :param g2: Second graph
@@ -528,7 +526,7 @@ def _stereo_change_feasibility(
 
     s2 = {
         (stereo_change, stereo)
-        for stereo_change, stereo_list in params.g2_stereo_changes[u].items()
+        for stereo_change, stereo_list in params.g2_stereo_changes[v].items()
         for stereo in stereo_list
         if stereo is not None  # type: ignore
         and all([a in state.inverted_mapping or a is None for a in stereo.atoms])

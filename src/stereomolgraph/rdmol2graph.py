@@ -85,7 +85,7 @@ class RDMol2StereoMolGraph:
     resonance: bool = True
     _max_resonance_structures: int = 1000
     _radical_resonance_as_cation: bool = True
-    _min_trans_ring_size: int = 7
+    _min_trans_ring_size: int = 8
 
     def __call__(
         self, rdmol: Chem.Mol | rdChemReactions.ChemicalReaction
