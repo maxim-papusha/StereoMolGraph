@@ -13,7 +13,7 @@ CONTEXT = "PR dependencies"
 START = "<!-- dependency-status:start -->"
 END = "<!-- dependency-status:end -->"
 EMPTY = "<!-- dependencies: -->"
-DECLARATION = re.compile(r"<!-- dependencies: *([0-9, ]*) *-->")
+DECLARATION = re.compile(r"<!-- dependencies:([0-9, ]*)-->")
 COLORS = {
     "current": "#bfdbfe",
     "merged": "#bbf7d0",
