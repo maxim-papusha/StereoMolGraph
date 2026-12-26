@@ -42,6 +42,7 @@ STEREO_CLASSES: dict[str, type] = {
     "RigidBond13": RigidBond13,
     "RigidBond23": RigidBond23,
     "RigidBond33": RigidBond33,
+    "NonRotatableBond": RigidBond33,  # Name used through 0.0.21b.
 }
 
 
@@ -86,11 +87,53 @@ def _stage_stereo(
     return _stereo_sections(atoms, bonds)
 
 
-def _stereo_entries(records: Any):
-    """Read numeric site entries and older objects keyed by JSON-encoded sites."""
+def _stereo_entries(records: Any, section: str):
+    """Read numeric entries and legacy objects keyed by JSON-encoded sites."""
     if isinstance(records, dict):
-        return ((json.loads(site), entry) for site, entry in records.items())
-    return records
+        records = ((json.loads(key), value) for key, value in records.items())
+    for site, value in records:
+        if section == "Bond Stereo":
+            if not (
+                isinstance(site, list)
+                and len(site) == 2
+                and all(type(i) is int for i in site)
+                and site[0] != site[1]
+            ):
+                raise ValueError(f"Invalid stereo bond {site}")
+        elif type(site) is not int:
+            raise ValueError(f"Invalid stereo atom {site}")
+        yield site, value
+
+
+def _read_atoms(graph: MolGraph, data: dict[str, Any]) -> None:
+    """Older files stored masses separately or as atom attributes."""
+    masses = {}
+
+    def record_mass(atom: int, mass: int) -> None:
+        if atom in masses:
+            raise ValueError(f"Duplicate isotope entry for atom {atom}")
+        masses[atom] = mass
+
+    for atom, mass in data.get("Isotopes", []):
+        record_mass(int(atom), mass)
+    for entry in data.get("Atoms", []):
+        atom, symbol, *mass = entry
+        graph.add_atom(int(atom), symbol)
+        if mass:
+            (number,) = mass
+            record_mass(int(atom), number)
+    for atom, attrs in data.get("Atom Attributes", []):
+        for name, value in attrs.items():
+            if name == "atom_type":
+                raise ValueError("Atom types belong in the Atoms section")
+            if name == "isotope":
+                record_mass(int(atom), value)
+            else:
+                graph.set_atom_attribute(int(atom), name, value)
+    for atom, mass in masses.items():
+        if atom not in graph.atoms:
+            raise ValueError(f"Unknown atom {atom} in isotope entry")
+        graph.set_atom_attribute(atom, "isotope", mass)
 
 
 def _legacy_changes(data: dict[str, Any]) -> dict[str, Any]:
@@ -102,7 +145,7 @@ def _legacy_changes(data: dict[str, Any]) -> dict[str, Any]:
             records = data.get(f"{section} Changes", [])
             stage[section] = [
                 (site, changes[change.name])
-                for site, changes in _stereo_entries(records)
+                for site, changes in _stereo_entries(records, section)
                 if changes.get(change.name)
             ]
         stages[change.name] = stage
@@ -122,17 +165,25 @@ class JSONHandler:
     @staticmethod
     def as_dict(graph: MolGraph) -> dict[str, Any]:
         """Order atoms, bonds and stereo sites numerically, preserving atom IDs."""
-        atoms = sorted(
-            (atom, SYMBOLS[a_type])
-            for atom, a_type in zip(graph.atoms, graph.atom_types)
-        )
+        data: dict[str, Any] = {"Atoms": [], "Bonds": []}
+        for atom in sorted(graph.atoms):
+            attrs = dict(graph.get_atom_attributes(atom))
+            symbol = SYMBOLS[attrs.pop("atom_type")]
+            mass = attrs.pop("isotope", 0)
+            data["Atoms"].append((atom, symbol, mass) if mass else (atom, symbol))
+            if attrs:
+                data.setdefault("Atom Attributes", []).append((atom, attrs))
+
         bonds: dict[Change | None, list[list[int]]] = defaultdict(list)
         reaction = isinstance(graph, CondensedReactionGraph)
-        for bond, attrs in graph.bonds_with_attributes.items():
-            change = attrs.get("reaction") if reaction else None
-            bonds[change].append(sorted(bond))
+        for bond in sorted(sorted(bond) for bond in graph.bonds):
+            attrs = dict(graph.get_bond_attributes(*bond))
+            change = attrs.pop("reaction", None) if reaction else None
+            bonds[change].append(bond)
+            if attrs:
+                data.setdefault("Bond Attributes", []).append((bond, attrs))
 
-        data: dict[str, Any] = {"Atoms": atoms, "Bonds": sorted(bonds[None])}
+        data["Bonds"] = bonds[None]
         if isinstance(graph, StereoMolGraph):
             data.update(_stereo_sections(graph.atom_stereo, graph.bond_stereo))
 
@@ -141,7 +192,7 @@ class JSONHandler:
             for change in _STAGES:
                 stage: dict[str, Any] = {}
                 if bonds[change]:
-                    stage["Bonds"] = sorted(bonds[change])
+                    stage["Bonds"] = bonds[change]
                 if isinstance(graph, StereoCondensedReactionGraph):
                     stage.update(_stage_stereo(graph, change))
                 if stage:
@@ -183,7 +234,7 @@ class JSONHandler:
         return stereo
 
     @classmethod
-    def json_deserialize(cls, payload: str, freeze=True) -> MolGraph:
+    def json_deserialize(cls, payload: str, freeze: bool = True) -> MolGraph:
         graph_type, graph_payload = next(iter(json.loads(payload).items()))
         graph_cls = {
             "MolGraph": MolGraph,
@@ -194,8 +245,7 @@ class JSONHandler:
 
         graph = graph_cls()
 
-        for atom_id, atom_type in graph_payload.get("Atoms", []):
-            graph.add_atom(int(atom_id), atom_type)
+        _read_atoms(graph, graph_payload)
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))
@@ -210,12 +260,18 @@ class JSONHandler:
                     # Some legacy files also list fleeting bonds in Bonds.
                     graph.add_bond(*map(int, bond), reaction=change)
 
+        for (atom1, atom2), attrs in graph_payload.get("Bond Attributes", []):
+            for name, value in attrs.items():
+                graph.set_bond_attribute(int(atom1), int(atom2), name, value)
+
         if isinstance(graph, StereoMolGraph):
             for section, setter in (
                 ("Atom Stereo", graph.set_atom_stereo),
                 ("Bond Stereo", graph.set_bond_stereo),
             ):
-                for site, entry in _stereo_entries(graph_payload.get(section, [])):
+                for site, entry in _stereo_entries(
+                    graph_payload.get(section, []), section
+                ):
                     stereo = cls._stereo_from_payload(entry, site)
                     if stereo is not None:
                         setter(stereo)
@@ -228,7 +284,7 @@ class JSONHandler:
             ):
                 by_site = defaultdict(dict)
                 for name, stage in stages.items():
-                    for site, entry in _stereo_entries(stage.get(section, [])):
+                    for site, entry in _stereo_entries(stage.get(section, []), section):
                         stereo = cls._stereo_from_payload(entry, site)
                         if stereo is not None:
                             key = getattr(stereo, site_attr)
