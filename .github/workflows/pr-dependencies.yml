@@ -1,11 +1,14 @@
 name: Pull request dependencies
 
 on:
-  pull_request_target:
-    types: [opened, edited, reopened, closed, synchronize, ready_for_review, converted_to_draft]
+  # Only the event is needed. Read fresh metadata, never PR code or artifacts.
+  workflow_run:
+    workflows: [PR dependency event]
+    types: [requested]
   push:
     branches: [dev]
     paths:
+      - .github/workflows/pr-dependency-event.yml
       - .github/workflows/pr-dependencies.yml
       - .github/scripts/pr_dependencies.py
   issues:
@@ -17,7 +20,7 @@ on:
 permissions:
   contents: read
   issues: write
-  pull-requests: read
+  pull-requests: write  # Maintain the bot comment on each PR.
   statuses: write
 
 jobs:

@@ -14,11 +14,10 @@ CONTEXT = "PR dependencies"
 BOT = "github-actions[bot]"
 DECLARATION = re.compile(r"<!-- dependencies:([0-9, ]*)-->")
 COLORS = {
-    "current": "#bfdbfe",
+    "success": "#dbeafe",
     "merged": "#bbf7d0",
-    "waiting": "#fde68a",
-    "other": "#e5e7eb",
-    "error": "#fecaca",
+    "pending": "#fef3c7",
+    "failure": "#fecaca",
 }
 
 
@@ -44,11 +43,14 @@ def declarations(body):
 
 
 def title(pr, *, mermaid=False):
-    """Keep the full title, escaping markup for the target renderer."""
+    """Shorten graph labels before escaping markup. Keep full titles in Markdown."""
     text = " ".join(pr.get("title", "").split()) or "Pull request"
+    if mermaid and len(text) > 32:
+        phrase = re.split(r" (?:and|as|for|to|with) ", text, maxsplit=1)[0]
+        text = phrase if 16 <= len(phrase) <= 32 else text[:32].rsplit(" ", 1)[0] + "…"
     prefix = "#" if mermaid else "&#"
     return "".join(
-        char if char.isalnum() or char in " +.,:()-/" else f"{prefix}{ord(char)};"
+        char if char.isalnum() or char in " +.,:()-/…" else f"{prefix}{ord(char)};"
         for char in text
     )
 
@@ -77,10 +79,16 @@ class Graph:
             except ValueError as exc:
                 self.errors[n] = str(exc)
                 self.edges[n] = []
-        for n in sorted(
-            {d for deps in self.edges.values() for d in deps} - self.prs.keys()
-        ):
+        self.dependents = defaultdict(list)
+        for n in sorted(self.edges):
+            for d in self.edges[n]:
+                self.dependents[d].append(n)
+        for n in sorted(self.dependents.keys() - self.prs.keys()):
             self.prs[n] = lookup(n) or {}
+        self.waits = {
+            n: [d for d in deps if self.state(d) != "Merged"]
+            for n, deps in self.edges.items()
+        }
         self.results = {n: self.result(n) for n in self.edges}
 
     def state(self, n):
@@ -104,7 +112,7 @@ class Graph:
                 return "failure", f"#{i} · {self.errors[i]}"
             if self.state(i) in ("Closed without merging", "Missing PR"):
                 return "failure", f"#{i} · {self.state(i)}"
-        waiting = sum(self.state(i) != "Merged" for i in self.edges[n])
+        waiting = len(self.waits[n])
         if waiting:
             noun = "dependency" if waiting == 1 else "dependencies"
             return "pending", f"Waiting for {waiting} {noun}"
@@ -112,84 +120,103 @@ class Graph:
             return "success", "All dependencies merged"
         return "success", "No declared dependencies"
 
-    def diagram(self, focus=None):
-        upstream = set(self.prs) if focus is None else ancestors(focus, self.edges)
-        nodes = upstream.copy()
-        if focus is not None:
-            nodes.update(n for n, deps in self.edges.items() if focus in deps)
-        lines = ["```mermaid", "flowchart TD"]
-        styles = set()
-        for n in sorted(nodes):
+    def merge_order(self):
+        """Show prerequisites first, then any PRs stalled by cycles."""
+        sorter = TopologicalSorter(self.waits)
+        try:
+            sorter.prepare()
+        except CycleError:
+            pass  # get_ready still returns the unaffected part of the graph.
+        order = []
+        while sorter.is_active():
+            ready = sorter.get_ready()
+            order.extend(sorted(n for n in ready if n in self.edges))
+            sorter.done(*ready)
+        return order + sorted(self.edges.keys() - set(order))
+
+    def diagram(self):
+        lines = ["```mermaid", "flowchart LR"]
+        nodes = self.dependents.keys() | {n for n, deps in self.edges.items() if deps}
+        # Keep the layout stable across refreshes regardless of GitHub's list order.
+        for n in sorted(nodes, reverse=True):
             state = self.state(n)
-            if n == focus:
-                style = "current"
-            elif state == "Merged":
-                style = "merged"
-            elif (
-                state not in ("Open", "Draft")
-                or self.results.get(n, ("",))[0] == "failure"
-            ):
-                style = "error"
-            elif focus is None and self.results.get(n, ("",))[0] == "success":
-                style = "other"
-            elif n in upstream:
-                style = "waiting"
+            if n in self.results:
+                style = self.results[n][0]
             else:
-                style = "other"
-            styles.add(style)
-            # Mermaid Markdown strings wrap long titles inside the node.
+                style = "merged" if state == "Merged" else "failure"
             label = title(self.prs[n], mermaid=True)
-            lines.append(f'    P{n}["`#{n} {label}`"]:::{style}')
-        for n in sorted(nodes):
-            for d in self.edges.get(n, []):
-                if d in nodes:
-                    lines.append(f"    P{d} --> P{n}")
-        for style in sorted(styles):
+            if state != "Open":
+                label += f" · {state}"
+            lines.append(f'    P{n}["#{n} {label}"]:::{style}')
+        for n in sorted(self.edges, reverse=True):
+            for d in self.edges[n]:
+                lines.append(f"    P{d} --> P{n}")
+        for style, color in COLORS.items():
             lines.append(
-                f"    classDef {style} fill:{COLORS[style]},"
-                "stroke:#475569,color:#111827"
+                f"    classDef {style} fill:{color},stroke:#475569,color:#111827"
             )
         return "\n".join([*lines, "```"])
 
     def pr_comment(self, n):
-        lines = [
-            "## Dependencies",
-            "",
-            f"**{self.results[n][1]}** · Full graph in #{TRACKER}",
-        ]
+        lines = [f"**{CONTEXT}** · {self.results[n][1]} · Full graph in #{TRACKER}"]
         if self.edges[n]:
-            lines.extend(["", "| Prerequisite | State |", "| --- | --- |"])
-            for d in self.edges[n]:
-                lines.append(f"| #{d} {title(self.prs[d])} | {self.state(d)} |")
-        if n not in self.errors:
-            lines.extend(["", self.diagram(n)])
-        return "\n".join(lines)
+            deps = ", ".join(f"#{d} ({self.state(d)})" for d in self.edges[n])
+            lines.append(f"Prerequisites · {deps}")
+        if n in self.dependents:
+            lines.append(
+                "Required by · " + ", ".join(f"#{d}" for d in self.dependents[n])
+            )
+        return "  \n".join(lines)
 
     def tracker_comment(self):
         lines = ["## Merge order", ""]
         if not self.edges:
-            lines.append("No open pull requests.")
-        else:
+            return "\n".join([*lines, "No open pull requests."])
+
+        order = self.merge_order()
+        # GitHub expands PR numbers into full titles inside Markdown lists.
+        summary = []
+        for n in order:
+            status, message = self.results[n]
+            if status == "failure":
+                summary.append(f"**Blocked** · #{n} · {self.errors.get(n, message)}")
+            elif status == "success":
+                label = "No open prerequisites"
+                if self.state(n) == "Draft":
+                    label += " (draft)"
+                clears = [
+                    f"#{d}" for d in self.dependents.get(n, []) if self.waits[d] == [n]
+                ]
+                note = f" · Unblocks {', '.join(clears)}" if clears else ""
+                summary.append(f"**{label}** · #{n} {title(self.prs[n])}{note}")
+        lines.append("  \n".join(summary))
+
+        if self.dependents:
             lines.extend(
                 [
+                    "",
                     self.diagram(),
                     "",
-                    "Gray PRs have no outstanding dependencies. Yellow PRs are "
-                    "waiting, green PRs have merged and red indicates a problem.",
-                    "",
-                    "| Pull request | State | Waits for | Dependency status |",
-                    "| --- | --- | --- | --- |",
+                    "Blue means unblocked, yellow means waiting, green means merged "
+                    "and red indicates a problem.",
                 ]
             )
-            for n in sorted(self.edges):
-                deps = ", ".join(
-                    f"#{i}" for i in self.edges[n] if self.state(i) != "Merged"
-                )
-                lines.append(
-                    f"| #{n} {title(self.prs[n])} | {self.state(n)} "
-                    f"| {deps or '—'} | {self.results[n][1]} |"
-                )
-        return "\n".join(lines)
+        lines.extend(
+            [
+                "",
+                "<details>",
+                "<summary>All pull requests and prerequisites</summary>",
+                "",
+                "| Pull request | State | Waits for |",
+                "| --- | --- | --- |",
+            ]
+        )
+        for n in order:
+            deps = ", ".join(f"#{d}" for d in self.waits[n])
+            lines.append(
+                f"| #{n} {title(self.prs[n])} | {self.state(n)} | {deps or '—'} |"
+            )
+        return "\n".join([*lines, "", "</details>"])
 
 
 def api(path, method="GET", **fields):
