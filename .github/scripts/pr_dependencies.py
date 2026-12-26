@@ -11,9 +11,7 @@ from urllib.request import Request, urlopen
 
 TRACKER = 90
 CONTEXT = "PR dependencies"
-START = "<!-- dependency-status:start -->"
-END = "<!-- dependency-status:end -->"
-EMPTY = "<!-- dependencies: -->"
+BOT = "github-actions[bot]"
 DECLARATION = re.compile(r"<!-- dependencies:([0-9, ]*)-->")
 COLORS = {
     "current": "#bfdbfe",
@@ -24,22 +22,6 @@ COLORS = {
 }
 
 
-def status_span(body):
-    """Find the replaceable block without swallowing a user's declaration."""
-    if START not in body and END not in body:
-        return None
-    if (
-        body.count(START) != 1
-        or body.count(END) != 1
-        or body.find(START) > body.find(END)
-    ):
-        raise ValueError("Check dependency status markers")
-    start, end = body.index(START), body.index(END)
-    if "<!-- dependencies" in body[start:end].lower():
-        raise ValueError("Move the dependency declaration outside the status block")
-    return start, end + len(END)
-
-
 def declarations(body):
     """Read one standalone dependency declaration."""
     lines = [
@@ -48,7 +30,7 @@ def declarations(body):
         if line.lstrip().lower().startswith("<!-- dependencies")
     ]
     if not lines:
-        return None
+        return []
     match = DECLARATION.fullmatch(lines[0])
     if len(lines) != 1 or not match:
         raise ValueError("Use one dependencies comment with comma-separated PR numbers")
@@ -59,16 +41,6 @@ def declarations(body):
     if len(parts) > 25 or any(not re.fullmatch(r"[1-9][0-9]{0,8}", s) for s in parts):
         raise ValueError("Use up to 25 positive PR numbers separated by commas")
     return list(dict.fromkeys(map(int, parts)))
-
-
-def replace_block(body, section, span):
-    """Preserve everything outside the two markers, including line endings."""
-    newline = "\r\n" if "\r\n" in body else "\n"
-    block = newline.join([START, *section.splitlines(), END])
-    if span is None:
-        return body + (newline * 2 if body else "") + block
-    start, end = span
-    return body[:start] + block + body[end:]
 
 
 def title(pr, *, mermaid=False):
@@ -99,16 +71,9 @@ class Graph:
         self.prs = {pr["number"]: pr for pr in pulls}
         self.edges = {}
         self.errors = {}
-        self.spans = {}
-        self.undeclared = set()
         for n, pr in self.prs.items():
-            body = pr.get("body") or ""
             try:
-                self.spans[n] = status_span(body)
-                deps = declarations(body)
-                if deps is None:
-                    self.undeclared.add(n)
-                self.edges[n] = deps or []
+                self.edges[n] = declarations(pr.get("body") or "")
             except ValueError as exc:
                 self.errors[n] = str(exc)
                 self.edges[n] = []
@@ -186,14 +151,7 @@ class Graph:
             )
         return "\n".join([*lines, "```"])
 
-    def description(self, n):
-        body = self.prs[n].get("body") or ""
-        span = self.spans.get(n)
-        if n in self.errors and span is None:
-            return body
-        if n in self.undeclared:
-            nl = "\r\n" if "\r\n" in body else "\n"
-            body += (nl * 2 if body else "") + EMPTY
+    def pr_comment(self, n):
         lines = [
             "## Dependencies",
             "",
@@ -205,12 +163,9 @@ class Graph:
                 lines.append(f"| #{d} {title(self.prs[d])} | {self.state(d)} |")
         if n not in self.errors:
             lines.extend(["", self.diagram(n)])
-        return replace_block(body, "\n".join(lines), span)
+        return "\n".join(lines)
 
-    def tracker(self, body):
-        span = status_span(body)
-        if span is None:
-            raise ValueError("Missing tracker marker")
+    def tracker_comment(self):
         lines = ["## Merge order", ""]
         if not self.edges:
             lines.append("No open pull requests.")
@@ -234,7 +189,7 @@ class Graph:
                     f"| #{n} {title(self.prs[n])} | {self.state(n)} "
                     f"| {deps or '—'} | {self.results[n][1]} |"
                 )
-        return replace_block(body, "\n".join(lines), span)
+        return "\n".join(lines)
 
 
 def api(path, method="GET", **fields):
@@ -253,10 +208,11 @@ def api(path, method="GET", **fields):
         return json.load(response)
 
 
-def open_pulls():
+def items(path):
+    """Iterate through GitHub list endpoints, including long discussions."""
     page = 1
     while True:
-        batch = api(f"pulls?state=open&per_page=100&page={page}")
+        batch = api(f"{path}?per_page=100&page={page}")
         yield from batch
         if len(batch) < 100:
             return
@@ -300,32 +256,33 @@ def update_status(sha, results):
     )
 
 
-def update_description(path, snapshot, body):
-    """Skip unchanged bodies and reject edits visible before the write."""
-    if body == (snapshot["body"] or ""):
+def publish_comment(number, content):
+    """Only update this workflow's own comment in this discussion."""
+    path = f"issues/{number}/comments"
+    marker = f"<!-- stereomolgraph:pr-dependencies:{number} -->"
+    body = f"{marker}\n{content}"
+    for comment in items(path):
+        author = comment.get("user") or {}
+        if author.get("login") != BOT or author.get("type") != "Bot":
+            continue
+        current = (comment.get("body") or "").replace("\r\n", "\n")
+        if current.partition("\n")[0] != marker:
+            continue
+        if current != body:
+            api(f"issues/comments/{comment['id']}", "PATCH", body=body)
         return
-    # GitHub has no conditional PATCH for these bodies. Keep the final read
-    # next to the write to minimize the remaining race with author edits.
-    live = api(path)
-    if (
-        live["body"] != snapshot["body"]
-        or live["state"] != snapshot["state"]
-        or ("head" in snapshot and live["head"]["sha"] != snapshot["head"]["sha"])
-    ):
-        # Abort this snapshot before publishing stale dependency statuses.
-        raise RuntimeError(f"{path} changed during refresh")
-    api(path, "PATCH", body=body)
+    api(path, "POST", body=body)
 
 
 def refresh():
-    graph = Graph(open_pulls(), lookup)
+    graph = Graph(items("pulls"), lookup)  # GitHub lists open PRs by default.
     failures = []
     statuses = defaultdict(list)
     for n in graph.edges:
         pr = graph.prs[n]
         statuses[pr["head"]["sha"]].append(graph.results[n])
         try:
-            update_description(f"pulls/{n}", pr, graph.description(n))
+            publish_comment(n, graph.pr_comment(n))
         except (URLError, TimeoutError, ValueError) as exc:
             failures.append(f"PR #{n} · {exc}")
 
@@ -336,11 +293,9 @@ def refresh():
             failures.append(f"Status for {sha} · {exc}")
 
     path = f"issues/{TRACKER}"
-    tracker = api(path)
-    body = graph.tracker(tracker["body"] or "")
-    update_description(path, tracker, body)
-    if tracker["state"] != "open":
+    if api(path)["state"] != "open":
         api(path, "PATCH", state="open")
+    publish_comment(TRACKER, graph.tracker_comment())
     if failures:
         raise RuntimeError("\n".join(failures))
 

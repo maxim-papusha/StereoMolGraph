@@ -18,36 +18,28 @@ check whether it is present in `dev` and port only the relevant commits.
 
 ### Pull request dependencies
 
-Declare the PRs that must merge first on a separate line in the PR description.
-For example, the following declaration waits for both #60 and #61.
-Use `<!-- dependencies: -->` for an independent PR.
+In the PR description, list the PRs that must merge first on a separate line.
+For example, the following declaration waits for both #60 and #61. Omit the
+line or use `<!-- dependencies: -->` for an independent PR.
 
 ```markdown
 <!-- dependencies: 60, 61 -->
 ```
 
-Keep the declaration outside the generated `dependency-status` block. The
-[dependency graph](https://github.com/maxim-papusha/StereoMolGraph/issues/90)
-uses each PR's number and full title. Renaming a PR updates its label on the
-next refresh. Each arrow runs from a prerequisite to a dependent PR.
-Edit the declaration to change the merge order.
+**Pull request dependencies** maintains one GitHub Actions comment on each
+open PR and one repository-wide graph in a comment on
+[issue #90](https://github.com/maxim-papusha/StereoMolGraph/issues/90).
+Each arrow points from a prerequisite to its dependent PR. Labels use the
+PR number and full title. The workflow never edits PR or issue descriptions.
+Edit the declaration in the PR description to change the merge order.
 
-Once deployed on `dev`, **Pull request dependencies** refreshes descriptions
-and the tracking issue on PR changes, on a daily schedule and on manual runs.
-It posts a **PR dependencies** status to each open PR's head commit. Open or
-draft prerequisites keep it pending. Missing PRs, cycles, invalid declarations
-and dependencies closed without merging fail it. Fix the declaration or reopen
-the prerequisite. A merged dependency stays in the table for context.
-
-If a declaration is invalid, an existing status block displays the error.
-If the markers are damaged or the declaration is inside the block, the
-workflow leaves the description untouched. Check the commit status for the
-error. Temporary failures reading a prerequisite are retried twice. If the
-lookup still fails, the run stops before publishing any results.
-
-The workflow checks for intervening edits before updating a PR or issue
-description. GitHub replaces the entire body on save, so a simultaneous edit
-can still be lost between the final check and the write.
+The workflow refreshes on PR changes, daily and on manual runs. It updates
+the same comment when the graph changes and recreates it if deleted.
+The **PR dependencies** commit status stays pending while a prerequisite
+is open or in draft. A missing PR, cycle, invalid declaration or prerequisite
+closed without merging fails the status. The bot comment explains the error.
+Temporary lookup failures are retried twice. If they persist, the refresh
+stops before publishing results. The previous comments and statuses remain.
 
 The status is advisory unless a branch rule requires it. Review the declaration
 itself, since PR authors can edit it. Check the target branch, CI and review
