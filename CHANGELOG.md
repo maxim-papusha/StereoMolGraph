@@ -23,6 +23,7 @@
 - Allow circular stereo lookups to ignore descriptors with lone-pair placeholders
   via `include_placeholder_stereo=False`.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
+- Read older experimental JSON files that use `NonRotatableBond` for `RigidBond33`.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
 
 ## [0.0.21b]
