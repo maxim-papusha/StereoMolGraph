@@ -7,7 +7,7 @@ mapped stereodescriptors must be equal, including undefined parity.
 Subgraph matching
 -----------------
 
-``vf2pp_all_subgraph_matches(pattern, target, induced=True)`` yields injective
+``vf2pp_all_subgraphs(pattern, target, induced=True)`` yields injective
 mappings from pattern atoms to target atoms. Both modes preserve all pattern
 bonds and allow additional neighbors outside the match. Equal sizes are
 allowed. The empty pattern yields one empty mapping.
@@ -49,7 +49,7 @@ Migrating existing calls
 ------------------------
 
 Replace ``vf2pp_all_isomorphisms(pattern, target, subgraph=True)`` with
-``vf2pp_all_subgraph_matches(pattern, target)``. If the old call also passed
+``vf2pp_all_subgraphs(pattern, target)``. If the old call also passed
 ``stereo=True``, use ``stereo="includes"`` in the new call.
 
 .. automodule:: stereomolgraph.algorithms.isomorphism

@@ -262,7 +262,7 @@ def vf2pp_all_isomorphisms(
                         in the label hashes.
     :param stereo: Require exact equality of mapped stereodescriptors.
     :param stereo_change: Compare stereo changes at each reaction stage.
-    :param subgraph: Deprecated. Use :func:`vf2pp_all_subgraph_matches` instead.
+    :param subgraph: Deprecated. Use :func:`vf2pp_all_subgraphs` instead.
     :param bond_change: Require mapped bonds to agree on their reaction changes
                         independently of atom labels and stereo. Reaction graph
                         equality enables this automatically.
@@ -271,13 +271,13 @@ def vf2pp_all_isomorphisms(
     """
     if subgraph is not None:
         warnings.warn(
-            "The subgraph argument is deprecated. Use vf2pp_all_subgraph_matches "
+            "The subgraph argument is deprecated. Use vf2pp_all_subgraphs "
             "for induced subgraphs.",
             DeprecationWarning,
             stacklevel=2,
         )
         if subgraph:
-            yield from vf2pp_all_subgraph_matches(
+            yield from vf2pp_all_subgraphs(
                 g1,
                 g2,
                 atom_labels,
@@ -296,7 +296,7 @@ def vf2pp_all_isomorphisms(
         yield from _vf2pp_search(*initial, _find_candidates, _graph_feasibility)
 
 
-def vf2pp_all_subgraph_matches(
+def vf2pp_all_subgraphs(
     pattern: MolGraph,
     target: MolGraph,
     atom_labels: _AtomLabels | None = None,
