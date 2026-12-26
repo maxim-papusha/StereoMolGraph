@@ -1,0 +1,42 @@
+name: Pull request dependencies
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, closed, synchronize, ready_for_review, converted_to_draft]
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/pr-dependencies.yml
+      - .github/scripts/pr_dependencies.py
+  issues:
+    types: [closed]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * *'
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  statuses: write
+
+jobs:
+  refresh:
+    if: >-
+      github.repository == 'maxim-papusha/StereoMolGraph' &&
+      (github.event_name != 'issues' || github.event.issue.number == 90)
+    # Each run reads all open PRs, including changes from superseded events.
+    concurrency:
+      group: pr-dependencies
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Never check out a PR or execute text from a PR with this token.
+      - name: Refresh dependency comments and commit statuses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/scripts/pr_dependencies.py?ref=dev" \
+            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/pr_dependencies.py"
+          python3 -I "$RUNNER_TEMP/pr_dependencies.py"
