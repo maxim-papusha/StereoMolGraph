@@ -3,6 +3,8 @@
 
 ## [unreleased]
 
+- Add `stereomolgraph.io.json` for strings and text streams. Keep the
+  `stereomolgraph.experimental.JSONHandler` import for existing code.
 - Serialize canonically numbered graphs deterministically with `JSONHandler`.
   Store stereo sites as numeric atom IDs or pairs of IDs.
   Group bond and stereo changes by reaction stage and read older JSON files.

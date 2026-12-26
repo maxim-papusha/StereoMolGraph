@@ -42,15 +42,15 @@ Fleeting **stereodescriptors** only break ties after endpoint stereochemistry.
 Canonical JSON
 --------------
 
-The experimental JSON writer preserves atom IDs. Relabel a copy first to
+The :doc:`JSON writer <../io>` preserves atom IDs. Relabel a copy first to
 compare two inputs of the same graph type.
 
 .. doctest::
 
-   >>> from stereomolgraph.experimental import JSONHandler
+   >>> from stereomolgraph.io import json
    >>> def canonical_json(graph):
    ...     numbered = graph.relabel_atoms(dict(canon_atom_num(graph)))
-   ...     return JSONHandler.json_serialize(numbered)
+   ...     return json.dumps(numbered)
    >>> other = reaction.relabel_atoms({10: 4, 20: 3, 30: 2, 40: 1})
    >>> canonical_json(reaction) == canonical_json(other)
    True
@@ -61,6 +61,6 @@ above. The reader also accepts legacy reaction files. For comparisons
 across software versions, renumber both graphs with the same version.
 
 The reader and writer preserve optional isotope masses and JSON-compatible
-atom and bond attributes. These fields do not participate in the numbering
-on this branch. Comparing serialized strings is only a canonical comparison
-when the graphs use the features considered by the numbering algorithm.
+atom and bond attributes. Custom attributes do not determine the
+numbering. If they distinguish equivalent atoms, the serialized strings
+can differ after relabeling.
