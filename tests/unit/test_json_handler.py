@@ -124,9 +124,9 @@ def test_numeric_site_order_and_stereo_change_order():
     assert data["Bonds"] == sorted(sorted(bond) for bond in graph.bonds)
     assert list(data["Changes"]) == ["BROKEN", "FLEETING", "FORMED"]
     for section in (data, *data["Changes"].values()):
-        assert list(section["Atom Stereo"]) == ["2", "10"]
-        assert list(section["Bond Stereo"]) == ["[6, 7]", "[14, 15]"]
-    assert data["Bond Stereo"]["[6, 7]"]["PlanarBond"][1] is None
+        assert [atom for atom, _ in section["Atom Stereo"]] == [2, 10]
+        assert [bond for bond, _ in section["Bond Stereo"]] == [[6, 7], [14, 15]]
+    assert data["Bond Stereo"][0][1]["PlanarBond"][1] is None
     restored = JSONHandler.json_deserialize(serialized)
     assert restored.bond_stereo == graph.bond_stereo
     assert restored.atom_stereo_changes == graph.atom_stereo_changes
@@ -186,11 +186,11 @@ def test_legacy_reaction_converts_to_stage_sections(explicit_fleeting):
     broken, fleeting, formed = data["Changes"].values()
     assert broken["Bonds"] == [[1, 5]]
     assert formed["Bonds"] == [[1, 6]]
-    assert list(broken["Atom Stereo"]) == list(formed["Atom Stereo"]) == ["1"]
-    assert (
-        fleeting["Bond Stereo"]["[2, 3]"]
-        == legacy["Bond Stereo Changes"]["[2, 3]"]["FLEETING"]
-    )
+    for stage in (broken, formed):
+        assert [atom for atom, _ in stage["Atom Stereo"]] == [1]
+    assert fleeting["Bond Stereo"] == [
+        [[2, 3], legacy["Bond Stereo Changes"]["[2, 3]"]["FLEETING"]]
+    ]
     if explicit_fleeting:
         assert fleeting["Bonds"] == [[2, 3]]
         assert [2, 3] not in data["Bonds"]
@@ -214,8 +214,9 @@ def test_reaction_stage_stereo_groups_by_bond_endpoints():
     graph.set_bond_stereo_change(broken=stereo, formed=stereo)
     payload = JSONHandler.as_dict(graph)
     stages = payload["StereoCondensedReactionGraph"]["Changes"]
-    forms = stages["FORMED"]["Bond Stereo"]
-    forms["[1,2]"] = forms.pop("[1, 2]")
+    # Legacy stage keys could use different spacing for the same bond.
+    for stage, key in zip(stages.values(), ("[1, 2]", "[1,2]")):
+        stage["Bond Stereo"] = {key: stage["Bond Stereo"][0][1]}
     restored = JSONHandler.json_deserialize(json.dumps(payload))
     assert restored.get_bond_stereo_change((1, 2)) == {
         Change.BROKEN: stereo,

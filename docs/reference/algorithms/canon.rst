@@ -60,6 +60,11 @@ This is the file layout. The order used to choose the numbering is given
 above. The reader also accepts legacy reaction files. For comparisons
 across software versions, renumber both graphs with the same version.
 
+The reader and writer preserve optional isotope masses and JSON-compatible
+atom and bond attributes. These fields do not participate in the numbering
+on this branch. Comparing serialized strings is only a canonical comparison
+when the graphs use the features considered by the numbering algorithm.
+
 Optional automorphism pruning
 -----------------------------
 
