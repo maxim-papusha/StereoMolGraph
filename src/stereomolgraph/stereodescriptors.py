@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from functools import cache
+from operator import itemgetter
 from typing import (
     TYPE_CHECKING,
     Final,
@@ -41,10 +42,12 @@ P = TypeVar("P", bound=Parity, covariant=True, default=Parity)
 
 def _reorder_atoms(atoms: A, permutation: Permutation | None) -> A:
     """Build an atom tuple using a descriptor's shape-preserving permutation."""
-    if permutation is None:
+    assert permutation is None or len(atoms) == len(permutation)
+    # Zero or one position only admits the identity. itemgetter needs two
+    # or more indices to return a tuple.
+    if permutation is None or len(permutation) < 2:
         return atoms
-    assert len(atoms) == len(permutation)
-    return cast("A", tuple(map(atoms.__getitem__, permutation)))
+    return itemgetter(*permutation)(atoms)
 
 
 @runtime_checkable
@@ -156,10 +159,8 @@ class _StereoMixin(Generic[A, P]):
         group = tuple(cls.PERMUTATION_GROUP)
         arrangements = tuple(cls.ISOMERIZATIONS)
         if (inversion := cls.INVERSION) is not None:
-            arrangements += (
-                inversion,
-                *(_reorder_atoms(ordering, inversion) for ordering in arrangements),
-            )
+            mirrors = tuple(_reorder_atoms(order, inversion) for order in arrangements)
+            arrangements += (inversion, *mirrors)
         orderings = set(group)
         orderings.update(
             _reorder_atoms(ordering, symmetry)
@@ -186,11 +187,10 @@ class _StereoMixin(Generic[A, P]):
         parity = self.parity
         if parity is None:
             parity = 1 if has_inversion else 0
-        isomers = {type(self)(self.atoms, parity)}
-        isomers.update(
+        isomers = {
             type(self)(_reorder_atoms(self.atoms, perm), parity)
-            for perm in alternatives
-        )
+            for perm in (None, *alternatives)
+        }
         if not has_inversion:
             return isomers
         if not enantiomers:
@@ -332,8 +332,7 @@ class SquarePlanar(
          /   \
         2     3
 
-    Atoms of the Square Planar stereochemistry are ordered in a way that
-
+    The central atom comes first, followed by the four ligands in cyclic order.
 
     :ivar atoms: Atoms of the stereochemistry
     :ivar parity: Stereochemistry
@@ -375,11 +374,8 @@ class TrigonalBipyramidal(
          ◀  ¦                    ¦  ▶
         4   2                     2   4
 
-    Atoms of the trigonal bipyramidal stereochemistry are ordered in a way that
-    when the first two atoms are the top and bottom of the bipyramid. The last
-    three equatorial atoms are ordered in a way that when the first atom is
-    rotated to the back, the other atoms in order are rotated in the direction
-    defined by the stereo.
+    The central atom is followed by the two axial ligands. The final three
+    positions give the cyclic order of the equatorial ligands.
 
     :ivar atoms: Atoms of the stereochemistry
     :ivar parity: Stereochemistry
