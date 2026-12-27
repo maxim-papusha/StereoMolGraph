@@ -12,7 +12,7 @@ from stereomolgraph.graphs.mg import AtomId, MolGraph
 from stereomolgraph.graphs.scrg import StereoCondensedReactionGraph
 from stereomolgraph.graphs.smg import StereoMolGraph
 from stereomolgraph.periodic_table import SYMBOLS
-from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph, _allene_from_neighbors
+from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph, _allene_atoms
 from stereomolgraph.stereodescriptors import (
     Allene,
     AtropBond,
@@ -235,7 +235,12 @@ def stereo_mol_graph_to_rdmol(
             rd_atom.SetChiralTag(rd_stereo)
 
         elif isinstance(a_stereo, Allene):
-            basis = _allene_from_neighbors(rd_atom, idx_map_num_dict, 1)
+            for bond in rd_atom.GetBonds():
+                bond.SetBondType(Chem.BondType.DOUBLE)
+            indices = _allene_atoms(rd_atom)
+            if indices is None:
+                raise ValueError("An allene needs C=C=C with two ligands per end")
+            basis = Allene(tuple(idx_map_num_dict[i] for i in indices), 1)
             if a_stereo.includes(basis):
                 permutation = 0 if a_stereo.parity is None else 1
             elif a_stereo == basis.invert():
@@ -243,8 +248,6 @@ def stereo_mol_graph_to_rdmol(
             else:
                 raise ValueError("Allene stereo atoms do not match connectivity")
 
-            for bond in rd_atom.GetBonds():
-                bond.SetBondType(Chem.BondType.DOUBLE)
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
             rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
 

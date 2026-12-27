@@ -23,39 +23,25 @@ from stereomolgraph.stereodescriptors import (
 )
 
 
+def _allene_atoms(center: Chem.Atom) -> tuple[int, ...] | None:
+    """Return the C=C=C axis and its four explicit ligands in RDKit bond order."""
+    if center.GetAtomicNum() != 6 or center.GetDegree() != 2:
+        return None
+    if any(b.GetBondType() != Chem.BondType.DOUBLE for b in center.GetBonds()):
+        return None
+
+    idx = center.GetIdx()
+    left, right = center.GetNeighbors()
+    atoms = [idx, left.GetIdx(), right.GetIdx()]
+    for end in (left, right):
+        if end.GetAtomicNum() != 6 or end.GetDegree() != 3:
+            return None
+        atoms.extend(n.GetIdx() for n in end.GetNeighbors() if n.GetIdx() != idx)
+    return tuple(atoms)
+
+
 def _allene_centers(mol: Chem.Mol) -> set[int]:
-    """Find C=C=C centers with two explicit substituents at each end."""
-    return {
-        atom.GetIdx()
-        for atom in mol.GetAtoms()
-        if atom.GetAtomicNum() == 6
-        and atom.GetDegree() == 2
-        and all(b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds())
-        and all(
-            end.GetAtomicNum() == 6 and end.GetDegree() == 3
-            for end in atom.GetNeighbors()
-        )
-    }
-
-
-def _allene_from_neighbors(
-    center: Chem.Atom, atom_ids: Mapping[int, AtomId], parity: Literal[1, -1] | None
-) -> Allene:
-    """Read the allene substituents in RDKit bond order."""
-    axis = (center, *center.GetNeighbors())
-    if len(axis) != 3 or any(atom.GetAtomicNum() != 6 for atom in axis):
-        raise ValueError("An allene needs a central carbon and two terminal carbons")
-
-    atoms = [atom_ids[atom.GetIdx()] for atom in axis]
-    for end in axis[1:]:
-        if end.GetDegree() != 3:
-            raise ValueError("Each allene terminal atom needs two substituents")
-        atoms.extend(
-            atom_ids[n.GetIdx()]
-            for n in end.GetNeighbors()
-            if n.GetIdx() != center.GetIdx()
-        )
-    return Allene(tuple(atoms), parity)
+    return {atom.GetIdx() for atom in mol.GetAtoms() if _allene_atoms(atom)}
 
 
 def mol_graph_from_rdmol(
@@ -226,7 +212,7 @@ class RDMol2StereoMolGraph:
                 id_atom_map[bond.GetEndAtomIdx()],
             )
 
-        allene_centers = _allene_centers(rdmol)
+        allene_centers: set[int] = set()
         for atom in rdmol.GetAtoms():
             atom_idx: int = atom.GetIdx()
             neighbors = tuple(id_atom_map[n.GetIdx()] for n in atom.GetNeighbors())
@@ -251,7 +237,8 @@ class RDMol2StereoMolGraph:
                 else:
                     raise RuntimeError("Tetrahedral stereo must have 3 or 4 neighbors")
 
-            elif atom_idx in allene_centers:
+            elif indices := _allene_atoms(atom):
+                allene_centers.add(atom_idx)
                 permutation = 0
                 if chiral_tag == Chem.ChiralType.CHI_ALLENE and atom.HasProp(
                     "_chiralPermutation"
@@ -260,7 +247,7 @@ class RDMol2StereoMolGraph:
                 if permutation not in (0, 1, 2):
                     raise ValueError("Unsupported RDKit allene permutation")
                 parity = (None, 1, -1)[permutation]
-                atom_stereo = _allene_from_neighbors(atom, id_atom_map, parity)
+                atom_stereo = Allene(tuple(id_atom_map[i] for i in indices), parity)
 
             elif chiral_tag == Chem.ChiralType.CHI_ALLENE:
                 raise ValueError("An allene needs two explicit ligands per end")
