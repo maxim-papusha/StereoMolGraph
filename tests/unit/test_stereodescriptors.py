@@ -314,9 +314,12 @@ def test_lookup_rejects_changed_ligands(replacement):
     assert not Tetrahedral(atoms).includes(candidate)
 
 
-def test_lookup_respects_instance_permutations():
-    stereo = Tetrahedral((0, 1, 2, 3, 4), 1)
-    reordered = Tetrahedral((0, 2, 3, 1, 4), 1)
+def test_lookup_respects_instance_permutations_on_custom_subclass():
+    class CustomTetrahedral(Tetrahedral):
+        pass
+
+    stereo = CustomTetrahedral((0, 1, 2, 3, 4), 1)
+    reordered = CustomTetrahedral((0, 2, 3, 1, 4), 1)
     assert stereo == reordered
     stereo.PERMUTATION_GROUP = ((0, 1, 2, 3, 4),)
     assert stereo != reordered

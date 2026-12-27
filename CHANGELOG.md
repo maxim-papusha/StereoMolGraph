@@ -3,6 +3,9 @@
 
 ## [unreleased]
 
+- Reduce memory use for built-in stereo descriptors. Instances no longer support
+  weak references or custom attributes. Subclasses can opt back in by omitting
+  `__slots__`.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.

@@ -314,6 +314,8 @@ class Tetrahedral(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
+    __slots__ = ()
+
     INVERSION = (0, 2, 1, 3, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
@@ -353,6 +355,8 @@ class SquarePlanar(
     :ivar atoms: Atoms of the stereochemistry
     :ivar parity: Stereochemistry
     """
+
+    __slots__ = ()
 
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4),
@@ -398,6 +402,8 @@ class TrigonalBipyramidal(
     :ivar parity: Stereochemistry
     """
 
+    __slots__ = ()
+
     INVERSION = (0, 1, 2, 3, 5, 4)
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
@@ -439,6 +445,8 @@ class Octahedral(
           / ¦ ▶                  / ¦  ▶
          4  2  5                4   1  5
     """
+
+    __slots__ = ()
 
     INVERSION = (0, 2, 1, 3, 4, 5, 6)
     PERMUTATION_GROUP = (
@@ -513,6 +521,8 @@ class PlanarBond(
     :ivar PERMUTATION_GROUP: Permutations allowed by the stereochemistry
     """
 
+    __slots__ = ()
+
     PERMUTATION_GROUP = (
         (0, 1, 2, 3, 4, 5),
         (1, 0, 2, 3, 5, 4),
@@ -545,6 +555,8 @@ class AtropBond(
 
 
     """
+
+    __slots__ = ()
 
     INVERSION = (1, 0, 2, 3, 4, 5)
     # The C2 axis perpendicular to the bond (through its midpoint) maps
@@ -587,6 +599,8 @@ class RigidBond33(
 
 
     """
+
+    __slots__ = ()
 
     INVERSION = (0, 2, 1, 3, 4, 5, 7, 6)
     PERMUTATION_GROUP = (
@@ -632,6 +646,8 @@ class RigidBond23(
            1        5
     """
 
+    __slots__ = ()
+
     INVERSION = (0, 1, 2, 3, 4, 6, 5)
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5, 6),)
 
@@ -672,6 +688,8 @@ class RigidBond13(
                    4
     """
 
+    __slots__ = ()
+
     INVERSION = (0, 1, 2, 3, 5, 4)
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4, 5),)
 
@@ -700,6 +718,8 @@ class RigidBond12(
                   \
                    4
     """
+
+    __slots__ = ()
 
     PERMUTATION_GROUP = ((0, 1, 2, 3, 4),)
     ISOMERIZATIONS = ((0, 1, 2, 4, 3),)
