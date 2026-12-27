@@ -215,30 +215,48 @@ class _StereoMixin(Generic[A, P]):
     def _inverted_atoms(self) -> A:
         return _reorder_atoms(self.atoms, self.INVERSION)
 
+    @classmethod
+    @cache
+    def _allowed_orders(cls, undefined: bool) -> frozenset[Permutation]:
+        return frozenset(
+            cls._isomer_permutations() if undefined else cls.PERMUTATION_GROUP
+        )
+
+    def _admits_order(self, atoms: tuple[OInt, ...]) -> bool:
+        """Check the relative permutation taking self.atoms to atoms."""
+        if atoms == self.atoms:
+            return True
+        positions = {atom: i for i, atom in enumerate(self.atoms)}
+        # Repeated IDs or placeholders make the permutation ambiguous.
+        # Instance-specific groups cannot use the class cache.
+        if (
+            len(positions) != len(self.atoms)
+            or self.PERMUTATION_GROUP is not type(self).PERMUTATION_GROUP
+        ):
+            return atoms in self._perm_atoms()
+        try:
+            order = tuple(map(positions.__getitem__, atoms))
+        except KeyError:
+            return False
+        return order in self._allowed_orders(self.parity is None)
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, type(self)):
             return NotImplemented
-        s_atoms, o_atoms = self.atoms, other.atoms
         parity, other_parity = self.parity, other.parity
 
         if parity is None or other_parity is None:
-            return (
-                parity is None
-                and other_parity is None
-                and (o_atoms == s_atoms or o_atoms in self._perm_atoms())
-            )
+            return parity is other_parity and self._admits_order(other.atoms)
 
         if parity in (1, 0, -1):
             if parity == 0 and other_parity in (1, -1):
                 return False
             if parity != 0 and other_parity == 0:
                 return False
-            if len(s_atoms) != len(o_atoms) or not set(s_atoms).issuperset(o_atoms):
-                return False
             if parity == other_parity:
-                return o_atoms == s_atoms or o_atoms in self._perm_atoms()
+                return self._admits_order(other.atoms)
             if (parity, other_parity) in ((1, -1), (-1, 1)):
-                return other._inverted_atoms() in self._perm_atoms()
+                return self._admits_order(other._inverted_atoms())
         raise RuntimeError(
             "This should not happen! "
             "Either the parity is not set correctly or the atoms are not "
@@ -259,7 +277,7 @@ class _StereoMixin(Generic[A, P]):
         if self.parity is not None or other.parity is None:
             return self == other
         atoms = other._inverted_atoms() if other.parity == -1 else other.atoms
-        return atoms in self._perm_atoms()
+        return self._admits_order(atoms)
 
     def __hash__(self) -> int:
         orderings = frozenset(self._perm_atoms())

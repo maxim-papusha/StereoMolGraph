@@ -291,6 +291,37 @@ def test_undefined_includes_distinct_planar_isomers(descriptor, atoms, expected_
             assert isomer.includes(other) == (isomer == other)
 
 
+def test_octahedral_lookup_matches_enumeration():
+    # Atom IDs need not be consecutive or coincide with permutation indices.
+    atoms = (42, 17, 3, 91, 8, 24, 12)
+    assigned = Octahedral(atoms, 1)
+    unknown = Octahedral(atoms)
+    allowed = set(assigned._perm_atoms())
+    mirrored = set(assigned._perm_atoms(inverted=True))
+    for ligands in permutations(atoms[1:]):
+        order = (atoms[0], *ligands)
+        candidate = Octahedral(order, 1)
+        assert (assigned == candidate) == (order in allowed)
+        assert (assigned == Octahedral(order, -1)) == (order in mirrored)
+        assert unknown.includes(candidate)
+
+
+@pytest.mark.parametrize("replacement", [99, 2, None])
+def test_lookup_rejects_changed_ligands(replacement):
+    atoms = (0, 1, 2, 3, 4)
+    candidate = Tetrahedral((0, 1, 2, 3, replacement), 1)
+    assert Tetrahedral(atoms, 1) != candidate
+    assert not Tetrahedral(atoms).includes(candidate)
+
+
+def test_lookup_respects_instance_permutations():
+    stereo = Tetrahedral((0, 1, 2, 3, 4), 1)
+    reordered = Tetrahedral((0, 2, 3, 1, 4), 1)
+    assert stereo == reordered
+    stereo.PERMUTATION_GROUP = ((0, 1, 2, 3, 4),)
+    assert stereo != reordered
+
+
 def test_includes_defined_configuration_uses_equality():
     atoms = (0, 1, 2, 3, 4)
     assigned = Tetrahedral(atoms, 1)
