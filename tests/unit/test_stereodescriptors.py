@@ -47,6 +47,13 @@ class TestPlanar:
 
 
 class TestTetrahedral:
+    def test_constructor_normalizes_iterables(self):
+        atoms = [0, 1, 2, 3, None]
+        stereo = Tetrahedral(iter(atoms), 1)
+        assert stereo.atoms == tuple(atoms)
+        with pytest.raises(AssertionError):
+            Tetrahedral((0, 1, 2, 3), 1)
+
     def test_from_coords(self, enantiomer_geos):
         coords1 = enantiomer_geos[0].coords
         coords2 = enantiomer_geos[1].coords

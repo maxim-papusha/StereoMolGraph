@@ -39,14 +39,12 @@ A = TypeVar("A", bound=tuple[OInt, ...], covariant=True, default=tuple[OInt, ...
 P = TypeVar("P", bound=Parity, covariant=True, default=Parity)
 
 
-def _reorder_atoms(atoms: A, permutation: Permutation | None = None) -> A:
+def _reorder_atoms(atoms: A, permutation: Permutation | None) -> A:
     """Build an atom tuple using a descriptor's shape-preserving permutation."""
-    assert permutation is None or len(atoms) == len(permutation)
-    reordered = (
-        tuple(atoms) if permutation is None else tuple(atoms[i] for i in permutation)
-    )
-    # Descriptor permutations preserve the tuple length and required atom slots.
-    return cast("A", reordered)
+    if permutation is None:
+        return atoms
+    assert len(atoms) == len(permutation)
+    return cast("A", tuple(map(atoms.__getitem__, permutation)))
 
 
 @runtime_checkable
@@ -138,9 +136,10 @@ class _StereoMixin(Generic[A, P]):
         return f"{self.__class__.__name__}({self.atoms}, {self.parity})"
 
     def __init__(self, atoms: A, parity: P | None = None):
-        atoms_tuple = _reorder_atoms(atoms)
-        assert len(atoms_tuple) == len(next(iter(self.PERMUTATION_GROUP)))
-        self.atoms: Final[A] = atoms_tuple
+        if type(atoms) is not tuple:
+            atoms = cast("A", tuple(atoms))
+        assert len(atoms) == len(next(iter(self.PERMUTATION_GROUP)))
+        self.atoms: Final[A] = atoms
         self.parity: Final[P | None] = parity
 
     def _perm_atoms(self, *, inverted: bool = False) -> Iterator[A]:
@@ -152,7 +151,7 @@ class _StereoMixin(Generic[A, P]):
 
     @classmethod
     @cache
-    def _isomer_permutations(cls) -> tuple[Permutation, ...]:
+    def _isomer_permutations(cls) -> Set[Permutation]:
         """Expand all isomers into equivalent orderings at the reference parity."""
         group = tuple(cls.PERMUTATION_GROUP)
         arrangements = tuple(cls.ISOMERIZATIONS)
@@ -167,7 +166,8 @@ class _StereoMixin(Generic[A, P]):
             for ordering in arrangements
             for symmetry in group
         )
-        return tuple(sorted(orderings))
+        # Preserve the iteration order and support constant-time membership.
+        return dict.fromkeys(sorted(orderings)).keys()
 
     def get_isomers(self, enantiomers: bool = False) -> Set[Self]:
         """Generate the reference arrangement, alternatives, and their mirrors.
@@ -215,30 +215,21 @@ class _StereoMixin(Generic[A, P]):
     def _inverted_atoms(self) -> A:
         return _reorder_atoms(self.atoms, self.INVERSION)
 
-    @classmethod
-    @cache
-    def _allowed_orders(cls, undefined: bool) -> frozenset[Permutation]:
-        return frozenset(
-            cls._isomer_permutations() if undefined else cls.PERMUTATION_GROUP
-        )
-
     def _admits_order(self, atoms: tuple[OInt, ...]) -> bool:
         """Check the relative permutation taking self.atoms to atoms."""
         if atoms == self.atoms:
             return True
-        positions = {atom: i for i, atom in enumerate(self.atoms)}
         # Repeated IDs or placeholders make the permutation ambiguous.
-        # Instance-specific groups cannot use the class cache.
-        if (
-            len(positions) != len(self.atoms)
-            or self.PERMUTATION_GROUP is not type(self).PERMUTATION_GROUP
-        ):
+        if len(set(self.atoms)) != len(self.atoms):
             return atoms in self._perm_atoms()
+        # With at most eight positions, tuple.index avoids building a position map.
         try:
-            order = tuple(map(positions.__getitem__, atoms))
-        except KeyError:
+            order = tuple(map(self.atoms.index, atoms))
+        except ValueError:
             return False
-        return order in self._allowed_orders(self.parity is None)
+        if self.parity is None:
+            return order in self._isomer_permutations()
+        return order in self.PERMUTATION_GROUP
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, type(self)):
@@ -247,21 +238,13 @@ class _StereoMixin(Generic[A, P]):
 
         if parity is None or other_parity is None:
             return parity is other_parity and self._admits_order(other.atoms)
-
-        if parity in (1, 0, -1):
-            if parity == 0 and other_parity in (1, -1):
-                return False
-            if parity != 0 and other_parity == 0:
-                return False
-            if parity == other_parity:
-                return self._admits_order(other.atoms)
-            if (parity, other_parity) in ((1, -1), (-1, 1)):
-                return self._admits_order(other._inverted_atoms())
-        raise RuntimeError(
-            "This should not happen! "
-            "Either the parity is not set correctly or the atoms are not "
-            "ordered correctly."
-        )
+        if parity not in (1, -1, 0) or other_parity not in (1, -1, 0):
+            raise RuntimeError("Invalid stereo parity")
+        if parity == other_parity:
+            return self._admits_order(other.atoms)
+        if parity == 0 or other_parity == 0:
+            return False
+        return self._admits_order(other._inverted_atoms())
 
     def includes(self, other: object) -> bool:
         """Return whether this descriptor admits the candidate configuration.
