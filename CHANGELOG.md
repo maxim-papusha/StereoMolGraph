@@ -4,6 +4,7 @@
 ## [unreleased]
 
 - Add `includes()` for matching undefined stereo.
+- Add `vf2pp_all_subgraphs` for induced matches and monomorphisms. Deprecate `subgraph=True` in `vf2pp_all_isomorphisms`.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.
 - added GeometryProtocol definition as a potential external interface.
@@ -14,6 +15,7 @@
 
 ### Fixed
 
+- Keep each stereo change whose atoms remain in a reaction subgraph.
 - Read older experimental JSON files that use `NonRotatableBond` for `RigidBond33`.
 - Preserve stereogenic sites and ligand attachments in undefined stereo equality. Distinguish undefined stereo from assigned stereo.
 - Preserve atropisomer configuration when exporting to RDKit. Reject inconsistent ligand assignments.
