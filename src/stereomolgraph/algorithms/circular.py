@@ -181,7 +181,7 @@ def circular_stereo_generator(
     *,
     include_placeholder_stereo: bool = True,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Run the Circular Stereo Algorithm for StereoMolGraph.
+    """Run the Stereochemistry-Aware Circular Algorithm for StereoMolGraph.
 
     Atom stereo contributes from radius one. Bond stereo, including its type,
     contributes from radius two, when both ends' ligands are in reach.
