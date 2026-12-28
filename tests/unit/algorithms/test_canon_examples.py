@@ -156,12 +156,12 @@ def _assert_invariant(graph, changes):
             relabeling[atom]: number for atom, number in reference_mapping.items()
         }
         assert _canonical_result(permuted, corresponding_mapping) == expected
-        mapping = canon_atom_num(permuted)
-        _assert_enumeration_requirements(permuted, mapping)
-        assert _canonical_result(permuted, mapping) == expected
-        assert (
-            JSONHandler.json_serialize(permuted.relabel_atoms(mapping)) == expected_json
-        )
+        for pruning in (False, True):
+            mapping = canon_atom_num(permuted, prune_automorphisms=pruning)
+            _assert_enumeration_requirements(permuted, mapping)
+            assert _canonical_result(permuted, mapping) == expected
+            numbered = permuted.relabel_atoms(mapping)
+            assert JSONHandler.json_serialize(numbered) == expected_json
 
 
 _PERMUTATIONS = [pytest.param((change,), id=change) for change in _ORDER_CHANGES] + [

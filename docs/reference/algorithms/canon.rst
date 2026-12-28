@@ -64,3 +64,29 @@ The reader and writer preserve optional isotope masses and JSON-compatible
 atom and bond attributes. These fields do not participate in the numbering
 on this branch. Comparing serialized strings is only a canonical comparison
 when the graphs use the features considered by the numbering algorithm.
+
+Optional automorphism pruning
+-----------------------------
+
+The default search discards branches with worse label prefixes. Equal prefixes
+can still leave many alternatives, especially for equivalent explicit
+hydrogens. Set ``prune_automorphisms=True`` to skip equivalent branches.
+
+.. doctest::
+
+   >>> from stereomolgraph import MolGraph
+   >>> methane = MolGraph()
+   >>> methane.add_atom(0, "C")
+   >>> for h in range(1, 5):
+   ...     methane.add_atom(h, "H")
+   ...     methane.add_bond(0, h)
+   >>> pruned = canon_atom_num(methane, prune_automorphisms=True)
+   >>> numbered = methane.relabel_atoms(dict(pruned))
+   >>> JSONHandler.json_serialize(numbered) == canonical_json(methane)
+   True
+
+The search learns symmetries from identical complete numbered records.
+At each step it uses only permutations that fix every already numbered atom.
+Matching center records alone cannot justify pruning because the substituents
+or stereochemistry may still differ. The option preserves the numbered graph
+and can add overhead when few atoms are equivalent.

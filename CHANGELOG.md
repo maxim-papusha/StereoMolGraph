@@ -8,6 +8,7 @@
   Group bond and stereo changes by reaction stage and read older JSON files.
   Preserve isotope masses and JSON-compatible atom and bond attributes.
   Read the former `NonRotatableBond` descriptor as `RigidBond33`.
+- Add opt-in automorphism pruning for canonical numbering.
 - Add `canon_atom_num()` for canonical numbering of molecules and reactions.
   Order reactions by center connectivity, full connectivity and bond changes,
   endpoint stereochemistry, then fleeting stereochemistry.
