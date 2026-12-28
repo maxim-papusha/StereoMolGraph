@@ -9,6 +9,11 @@
   Preserve isotope masses and JSON-compatible atom and bond attributes.
   Read the former `NonRotatableBond` descriptor as `RigidBond33`.
 - Add opt-in automorphism pruning for canonical numbering.
+- Add opt-in VF2++ pruning for atom and bond orbits and for molecular, bond
+  and external symmetry numbers.
+- Stabilize VF2++ candidate order when starting a disconnected component.
+  This can change the assigned external symmetry number for disconnected
+  inputs with coupled rotations.
 - Add `canon_atom_num()` for canonical numbering of molecules and reactions.
   Order reactions by center connectivity, full connectivity and bond changes,
   endpoint stereochemistry, then fleeting stereochemistry.
