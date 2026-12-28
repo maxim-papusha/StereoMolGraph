@@ -25,6 +25,29 @@ contains the format ``version`` (currently 1), graph ``type`` and graph ``data``
 The writer keeps atom IDs. To compare numbered graphs, first apply
 :doc:`canonical atom numbering <algorithms/canon>`.
 
+Using Python's json module
+--------------------------
+
+Use the standard library's ``cls`` argument to include graphs in larger documents
+or to choose formatting options such as ``indent``.
+
+.. doctest::
+
+   >>> import json as stdjson
+   >>> from stereomolgraph.io.json import JSONDecoder, JSONEncoder
+   >>> record = {"name": "carbon-13", "graphs": [graph]}
+   >>> text = stdjson.dumps(record, cls=JSONEncoder, indent=2)
+   >>> result = stdjson.loads(text, cls=JSONDecoder, freeze=False)
+   >>> result["graphs"][0].get_atom_isotope(1)
+   13
+   >>> result["graphs"][0].frozen
+   False
+
+The decoder recognizes objects with exactly the keys ``version``, ``type`` and
+``data`` and one of the four graph type names. It leaves other objects as
+dictionaries by default. Use ``stereomolgraph.io.json.load`` or ``loads`` when
+the entire document must be a single graph.
+
 Migrating experimental files
 -----------------------------
 
@@ -46,4 +69,4 @@ lists, site-based stereo changes and the former ``NonRotatableBond`` name.
 A fleeting bond stored only as an ordinary bond has no recoverable change label.
 
 .. automodule:: stereomolgraph.io.json
-   :members: dump, dumps, load, loads
+   :members: dump, dumps, load, loads, JSONEncoder, JSONDecoder

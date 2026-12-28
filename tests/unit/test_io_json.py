@@ -1,12 +1,19 @@
 """Versioned JSON and migration from the experimental format."""
 
+import json as stdjson
 from io import StringIO
 
 import pytest
 
-from stereomolgraph import StereoMolGraph
+from stereomolgraph import (
+    CondensedReactionGraph,
+    MolGraph,
+    StereoCondensedReactionGraph,
+    StereoMolGraph,
+)
 from stereomolgraph.algorithms.canon import canon_atom_num
 from stereomolgraph.experimental import JSONHandler
+from stereomolgraph.graphs.crg import Change
 from stereomolgraph.io import json
 from stereomolgraph.stereodescriptors import Allene
 
@@ -49,3 +56,64 @@ def test_experimental_writers_warn():
 def test_unsupported_version():
     with pytest.raises(ValueError, match="Unsupported graph JSON version"):
         json.loads('{"version": 2}')
+
+
+@pytest.mark.parametrize(
+    "graph_cls",
+    [MolGraph, StereoMolGraph, CondensedReactionGraph, StereoCondensedReactionGraph],
+)
+def test_stdlib_graph_codecs(graph_cls):
+    graph = graph_cls()
+    graph.add_atom(7, "C", isotope=13)
+    graph.add_atom(3, "H")
+    if isinstance(graph, CondensedReactionGraph):
+        graph.add_bond(7, 3, reaction=Change.FORMED)
+    else:
+        graph.add_bond(7, 3)
+
+    payload = json.dumps(graph)
+    assert json.JSONEncoder().encode(graph) == payload
+    assert stdjson.dumps(graph, cls=json.JSONEncoder) == payload
+    decoder = json.JSONDecoder()
+    restored = decoder.decode(payload)
+    assert type(restored) is graph_cls
+    assert restored.frozen
+    assert json.dumps(restored) == payload
+    result, end = decoder.raw_decode(payload + " next")
+    assert result == graph
+    assert end == len(payload)
+    with pytest.raises(stdjson.JSONDecodeError):
+        decoder.decode(payload + " next")
+
+
+def test_stdlib_nested_graphs():
+    metadata = {"version": 2, "type": "sample", "data": {"weight": 1.5}}
+    record = {"graphs": [StereoMolGraph(), MolGraph()], "metadata": metadata}
+    stream = StringIO()
+    stdjson.dump(record, stream, cls=json.JSONEncoder, indent=2)
+    assert "\n" in stream.getvalue()
+    stream.seek(0)
+    restored = stdjson.load(stream, cls=json.JSONDecoder, freeze=False)
+    assert restored["metadata"] == metadata
+    first, second = restored["graphs"]
+    assert type(first) is StereoMolGraph and type(second) is MolGraph
+    assert not first.frozen and not second.frozen
+
+
+def test_stdlib_json_options():
+    payload = stdjson.dumps([MolGraph(), {"value": 1.5}], cls=json.JSONEncoder)
+    graph, value = stdjson.loads(
+        payload,
+        cls=json.JSONDecoder,
+        parse_float=str,
+        object_hook=lambda obj: obj.get("value", obj),
+    )
+    assert isinstance(graph, MolGraph)
+    assert value == "1.5"
+    with pytest.raises(TypeError):
+        stdjson.dumps(object(), cls=json.JSONEncoder)
+    with pytest.raises(ValueError, match="Unsupported graph JSON version"):
+        stdjson.loads(
+            '{"version": 2, "type": "MolGraph", "data": {"Atoms": []}}',
+            cls=json.JSONDecoder,
+        )

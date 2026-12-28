@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
 from stereomolgraph import (
@@ -32,9 +32,16 @@ from stereomolgraph.stereodescriptors import (
     TrigonalBipyramidal,
 )
 
-__all__ = ["dump", "dumps", "load", "loads"]
+__all__ = ["JSONDecoder", "JSONEncoder", "dump", "dumps", "load", "loads"]
 
 _STAGES = (Change.BROKEN, Change.FLEETING, Change.FORMED)
+
+_GRAPH_CLASSES: dict[str, type[MolGraph]] = {
+    "MolGraph": MolGraph,
+    "StereoMolGraph": StereoMolGraph,
+    "CondensedReactionGraph": CondensedReactionGraph,
+    "StereoCondensedReactionGraph": StereoCondensedReactionGraph,
+}
 
 _STEREO_CLASSES: dict[str, type] = {
     "Tetrahedral": Tetrahedral,
@@ -163,14 +170,7 @@ def _stereo_from_payload(payload: Any, site: int | list[int]):
 
 
 def _decode(graph_type: str, data: dict[str, Any], freeze: bool) -> MolGraph:
-    graph_cls = {
-        "MolGraph": MolGraph,
-        "StereoMolGraph": StereoMolGraph,
-        "CondensedReactionGraph": CondensedReactionGraph,
-        "StereoCondensedReactionGraph": StereoCondensedReactionGraph,
-    }[graph_type]
-
-    graph = graph_cls()
+    graph = _GRAPH_CLASSES[graph_type]()
 
     for atom, symbol, *mass in data["Atoms"]:
         graph.add_atom(int(atom), symbol, *mass)
@@ -229,14 +229,7 @@ def _document(graph: MolGraph) -> dict[str, Any]:
     return {"version": 1, "type": type(graph).__name__, "data": _encode(graph)}
 
 
-def dumps(graph: MolGraph) -> str:
-    """Return a JSON string using the graph's current atom IDs."""
-    return json.dumps(_document(graph))
-
-
-def loads(payload: str, *, freeze: bool = True) -> MolGraph:
-    """Read a graph from a JSON string. Pass ``freeze=False`` for a mutable graph."""
-    document = json.loads(payload)
+def _from_document(document: Any, freeze: bool) -> MolGraph:
     if not isinstance(document, dict) or "version" not in document:
         raise ValueError(
             "Missing format version. Use experimental.JSONHandler for legacy files."
@@ -244,6 +237,51 @@ def loads(payload: str, *, freeze: bool = True) -> MolGraph:
     if type(document["version"]) is not int or document["version"] != 1:
         raise ValueError(f"Unsupported graph JSON version {document['version']!r}")
     return _decode(document["type"], document["data"], freeze)
+
+
+class JSONEncoder(json.JSONEncoder):
+    """Encode graphs as versioned objects, including inside lists and dictionaries."""
+
+    def default(self, o: Any) -> Any:
+        if isinstance(o, MolGraph):
+            return _document(o)
+        return super().default(o)
+
+
+class JSONDecoder(json.JSONDecoder):
+    """Restore versioned graphs in JSON documents, freezing them by default.
+
+    A custom ``object_hook`` receives non-graph dictionaries. As in Python's
+    ``json`` module, ``object_pairs_hook`` takes precedence over all object hooks.
+    """
+
+    def __init__(
+        self,
+        *,
+        freeze: bool = True,
+        object_hook: Callable[[dict[str, Any]], Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        def decode_object(obj: dict[str, Any]) -> Any:
+            if (
+                obj.keys() == {"version", "type", "data"}
+                and isinstance(obj["type"], str)
+                and obj["type"] in _GRAPH_CLASSES
+            ):
+                return _from_document(obj, freeze)
+            return object_hook(obj) if object_hook is not None else obj
+
+        super().__init__(object_hook=decode_object, **kwargs)
+
+
+def dumps(graph: MolGraph) -> str:
+    """Return a JSON string using the graph's current atom IDs."""
+    return json.dumps(_document(graph))
+
+
+def loads(payload: str, *, freeze: bool = True) -> MolGraph:
+    """Read a graph from a JSON string. Pass ``freeze=False`` for a mutable graph."""
+    return _from_document(json.loads(payload), freeze)
 
 
 def dump(graph: MolGraph, fp: TextIO) -> None:
