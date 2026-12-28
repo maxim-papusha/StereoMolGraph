@@ -11,6 +11,7 @@ from stereomolgraph import (
 )
 from stereomolgraph.periodic_table import SYMBOLS
 from stereomolgraph.stereodescriptors import (
+    Allene,
     AtropBond,
     Octahedral,
     PlanarBond,
@@ -28,6 +29,7 @@ MappingId = int
 
 STEREO_CLASSES: dict[str, type] = {
     "Tetrahedral": Tetrahedral,
+    "Allene": Allene,
     "TrigonalBipyramidal": TrigonalBipyramidal,
     "Octahedral": Octahedral,
     "SquarePlanar": SquarePlanar,
@@ -37,6 +39,7 @@ STEREO_CLASSES: dict[str, type] = {
     "RigidBond13": RigidBond13,
     "RigidBond23": RigidBond23,
     "RigidBond33": RigidBond33,
+    "NonRotatableBond": RigidBond33,  # Name used through 0.0.21b.
 }
 
 
