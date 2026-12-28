@@ -3,6 +3,14 @@
 
 ## [unreleased]
 
+- Serialize canonically numbered graphs deterministically with `JSONHandler`.
+  Store stereo sites as numeric atom IDs or pairs of IDs.
+  Group bond and stereo changes by reaction stage and read older JSON files.
+  Preserve isotope masses and JSON-compatible atom and bond attributes.
+  Read the former `NonRotatableBond` descriptor as `RigidBond33`.
+- Add `canon_atom_num()` for canonical numbering of molecules and reactions.
+  Order reactions by center connectivity, full connectivity and bond changes,
+  endpoint stereochemistry, then fleeting stereochemistry.
 - Add `includes()` for matching undefined stereo.
 - Enumerate rigid-bond rotations and group mirror pairs with the descriptor method `get_isomers(enantiomers=True)`.
 - Keep parity fixed in `invert()` and rename `inversion` to `INVERSION`.

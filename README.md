@@ -16,6 +16,7 @@ StereoMolGraph (SMG) is a library for graph representation of molecules and reac
 - Graph types for molecules and reactions (with/without stereo and stereo changes)
 - Includes non tetrahedral stereocenters and changing stereochemistry in reactions
 - Fast hashing using Circular Stereo Hash
+- [Canonical atom numbering and JSON](docs/reference/algorithms/canon.rst) for molecules and mapped reactions
 - Robust equality/isomorphism via a VF2++-style algorithm extended for stereochemistry and reactions
 - Bidirectional conversion from / to RDKit
 - Construction from 3D coordinates with automatic local stereo inference

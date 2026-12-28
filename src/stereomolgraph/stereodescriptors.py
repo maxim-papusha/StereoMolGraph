@@ -4,6 +4,7 @@ import sys
 from functools import cache
 from typing import (
     TYPE_CHECKING,
+    Any,
     Final,
     Generic,
     Literal,
@@ -18,7 +19,7 @@ else:
     from typing_extensions import TypeVar
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Set
+    from collections.abc import Iterable, Iterator, Mapping, Set
 
     from typing_extensions import Self
 
@@ -97,6 +98,10 @@ class Stereo(Protocol, Generic[A, P]):
 
     def __eq__(self, other: object) -> bool: ...
 
+    def canonical_form(
+        self, labels: Mapping[OInt, Any] | None = None
+    ) -> tuple[Any, ...]: ...
+
     def includes(self, other: object) -> bool:
         """Return whether this descriptor admits the candidate configuration."""
         ...
@@ -149,6 +154,24 @@ class _StereoMixin(Generic[A, P]):
             group = self._isomer_permutations()
         atoms = self._inverted_atoms() if inverted else self.atoms
         return (_reorder_atoms(atoms, perm) for perm in group)
+
+    def canonical_form(
+        self, labels: Mapping[OInt, Any] | None = None
+    ) -> tuple[Any, ...]:
+        """Return normalized parity and the least equivalent atom ordering.
+
+        Optional labels replace atom IDs before comparison, including the
+        lone-pair placeholder. Undefined stereo retains its attachment rules.
+        """
+        parity = 2 if self.parity is None else abs(self.parity)
+        orders = self._perm_atoms(inverted=self.parity == -1)
+        if labels is not None:
+            atoms = min(tuple(labels[a] for a in order) for order in orders)
+        elif None in self.atoms:
+            atoms = min(orders, key=lambda order: tuple((a is None, a) for a in order))
+        else:
+            atoms = min(orders)
+        return (parity, *atoms)
 
     @classmethod
     @cache

@@ -9,6 +9,11 @@ Algorithms
       :link-type: doc
       :text-align: center
 
+   .. grid-item-card:: Canonical atom numbering
+      :link: canon
+      :link-type: doc
+      :text-align: center
+
    .. grid-item-card:: Circular
       :link: circular
       :link-type: doc
@@ -24,6 +29,7 @@ Algorithms
    :hidden:
 
    isomorphism
+   canon
    circular
    symmetry
 
