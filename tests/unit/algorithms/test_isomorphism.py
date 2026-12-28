@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
+from stereomolgraph.algorithms.symmetry import symmetry_number
 from stereomolgraph.coords import Geometry
 from stereomolgraph.graphs import (
     CondensedReactionGraph,
@@ -9,6 +10,8 @@ from stereomolgraph.graphs import (
     StereoCondensedReactionGraph,
     StereoMolGraph,
 )
+from stereomolgraph.graphs.crg import Change
+from stereomolgraph.stereodescriptors import PlanarBond, Tetrahedral
 
 
 class TestIsomorphismMG:
@@ -34,6 +37,11 @@ class TestIsomorphismMG:
     @pytest.fixture
     def enantiomer_graph2(self, enantiomer_geos):
         return self._TestClass.from_geometry(enantiomer_geos[1])
+
+    def test_empty_graph(self):
+        graph = self._TestClass()
+        assert list(vf2pp_all_isomorphisms(graph, graph)) == [{}]
+        assert graph == self._TestClass()
 
     def test_get_isomorphic_mappings(self, water_graph, mol_graph):
         assert [] == [i for i in vf2pp_all_isomorphisms(mol_graph, water_graph)]
@@ -74,6 +82,34 @@ class TestIsomorphismMG:
 
 class TestIsomorphismCRG(TestIsomorphismMG):
     _TestClass: type[CondensedReactionGraph] = CondensedReactionGraph
+
+    def test_missing_target_bond_does_not_mutate_graph(self):
+        loops = self._TestClass()
+        for i in (0, 1):
+            loops.add_atom(i, "C")
+        edge = loops.copy()
+        edge.add_bond(0, 1)
+        loops.add_bond(0, 0)
+        loops.add_bond(1, 1)
+        assert not list(vf2pp_all_isomorphisms(loops, edge, bond_change=True))
+        assert set(edge.bonds) == {frozenset((0, 1))}
+
+    def test_reaction_is_a_bond_label(self):
+        graph = self._TestClass()
+        graph.add_atom(0, "C")
+        graph.add_atom(1, "O")
+        graph.add_formed_bond(0, 1)
+        other = graph.copy()
+        other.set_atom_attribute(0, "reaction", np.array([1, 2]))
+        assert graph.is_isomorphic(other)
+        assert hash(graph.freeze()) == hash(other.freeze())
+
+        # The TS projection is a molecular graph, even if it retains metadata.
+        ts = graph.ts()
+        plain = ts.copy()
+        plain.delete_bond_attribute(0, 1, "reaction")
+        assert ts == plain
+        assert not list(vf2pp_all_isomorphisms(ts, plain, bond_change=True))
 
 
 class TestIsomorphismSMG(TestIsomorphismMG):
@@ -130,6 +166,36 @@ class TestIsomorphismSMG(TestIsomorphismMG):
 class TestIsomorphismSCRG(TestIsomorphismCRG, TestIsomorphismSMG):
     _TestClass: type[StereoCondensedReactionGraph] = StereoCondensedReactionGraph
 
+    def test_symmetry_preserves_reaction_changes(self):
+        graph = self._TestClass()
+        graph.add_atom(0, "C")
+        for i in range(1, 5):
+            graph.add_atom(i, "H")
+            graph.add_bond(0, i)
+        graph.set_bond_attribute(0, 4, "reaction", Change.FORMED)
+        assert symmetry_number(graph.ts()) == 24
+        assert symmetry_number(graph) == 6
+        graph.set_atom_stereo_change(formed=Tetrahedral((0, 1, 2, 3, 4), 1))
+        assert symmetry_number(graph) == 3
+
+    def test_bond_stereo_change_mapping(self):
+        graph = self._TestClass()
+        for i, symbol in enumerate(("F", "C", "C", "Cl")):
+            graph.add_atom(i, symbol)
+        for i in range(3):
+            graph.add_bond(i, i + 1)
+        graph.set_bond_stereo_change(formed=PlanarBond((0, None, 1, 2, 3, None), 0))
+        other = graph.relabel_atoms({0: 0, 1: -1, 2: 2, 3: 3})
+        assert graph == other
+        assert list(
+            vf2pp_all_isomorphisms(graph, other, stereo=True, stereo_change=True)
+        ) == [{0: 0, 1: -1, 2: 2, 3: 3}]
+        other.set_bond_stereo_change(fleeting=PlanarBond((0, None, -1, 2, 3, None), 0))
+        assert graph != other
+        assert not list(
+            vf2pp_all_isomorphisms(graph, other, stereo=True, stereo_change=True)
+        )
+
 
 def test_hydrogen_chloride_matches_its_copy():
     graph = StereoMolGraph()
@@ -138,3 +204,93 @@ def test_hydrogen_chloride_matches_its_copy():
     graph.add_bond(0, 1)
 
     assert graph == graph.copy()
+
+
+def test_reaction_graph_equality_requires_same_type():
+    crg = CondensedReactionGraph()
+    crg.add_atom(0, "C")
+    scrg = StereoCondensedReactionGraph(crg)
+    assert crg != scrg
+    assert crg != MolGraph(crg)
+    assert scrg != StereoMolGraph(scrg)
+
+
+def test_formic_acid_dimerization():
+    """Different pairs of forming C–O bonds give distinct reactions (#66)."""
+
+    def reaction(formed):
+        graph = StereoCondensedReactionGraph()
+        for atom, symbol in enumerate("COOHHCOOHH"):
+            graph.add_atom(atom, symbol)
+        for carbon in (0, 5):
+            graph.add_bond(carbon, carbon + 1)
+            graph.add_bond(carbon + 1, carbon + 3)
+            graph.add_bond(carbon, carbon + 4)
+            for ligand in (2, 7):
+                if (carbon, ligand) in formed:
+                    graph.add_formed_bond(carbon, ligand)
+                else:
+                    graph.add_bond(carbon, ligand)
+        graph.set_atom_stereo_change(formed=Tetrahedral((0, 1, 2, 4, 7), 1))
+        graph.set_atom_stereo_change(formed=Tetrahedral((5, 6, 2, 9, 7), -1))
+        return graph.freeze()
+
+    first = reaction({(0, 2), (5, 7)})
+    second = reaction({(0, 7), (5, 2)})
+    relabeled = first.relabel_atoms({i: i + 10 for i in first.atoms}).freeze()
+    assert first.reactant() == second.reactant()
+    assert first.product() == second.product()
+    assert first != second
+    assert not list(
+        vf2pp_all_isomorphisms(
+            first, second, stereo=True, stereo_change=True, bond_change=True
+        )
+    )
+    assert first == relabeled
+    assert len({first, second, relabeled}) == 2
+
+
+@pytest.mark.parametrize(
+    "graph_type", [CondensedReactionGraph, StereoCondensedReactionGraph]
+)
+@pytest.mark.parametrize("left", [None, *Change])
+@pytest.mark.parametrize("right", [None, *Change])
+def test_bond_reaction_labels(graph_type, left, right):
+    def graph(change):
+        g = graph_type()
+        g.add_atom(10, "C")
+        g.add_atom(20, "O")
+        g.add_bond(10, 20, **({"reaction": change} if change else {}))
+        return g
+
+    a, b = graph(left), graph(right)
+    assert a.is_isomorphic(b) == (left == right)
+    labels = np.array([0, 1], dtype=np.int64)
+    assert list(vf2pp_all_isomorphisms(a, b)) == [{10: 10, 20: 20}]
+    mappings = vf2pp_all_isomorphisms(
+        a, b, atom_labels=(labels, labels), bond_change=True
+    )
+    assert list(mappings) == ([{10: 10, 20: 20}] if left == right else [])
+
+
+def test_atom_labels_and_bond_changes_require_the_same_mapping():
+    graph = CondensedReactionGraph()
+    for i, symbol in enumerate("CCO"):
+        graph.add_atom(i, symbol)
+    graph.add_bond(0, 2)
+    graph.add_formed_bond(1, 2)
+    other = graph.copy()
+    other.add_formed_bond(0, 2)
+    other.add_bond(1, 2)
+    labels = np.array([10, 11, 20], dtype=np.int64)
+    assert list(vf2pp_all_isomorphisms(graph, other, atom_labels=(labels, labels))) == [
+        {0: 0, 1: 1, 2: 2}
+    ]
+    assert list(vf2pp_all_isomorphisms(graph, other, bond_change=True)) == [
+        {0: 1, 1: 0, 2: 2}
+    ]
+    assert not list(
+        vf2pp_all_isomorphisms(
+            graph, other, atom_labels=(labels, labels), bond_change=True
+        )
+    )

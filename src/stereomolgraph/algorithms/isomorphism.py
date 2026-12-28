@@ -4,24 +4,22 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
-import numpy as np
-
 from stereomolgraph.algorithms.circular import label_hash
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Hashable, Iterable, Iterator
     from typing import TypeVar
 
     import numpy as np
 
     from stereomolgraph.graphs import (
         AtomId,
-        CondensedReactionGraph,
+        Bond,
         MolGraph,
         StereoCondensedReactionGraph,
         StereoMolGraph,
     )
-    from stereomolgraph.graphs.scrg import Change
+    from stereomolgraph.graphs.crg import Change
     from stereomolgraph.stereodescriptors import Stereo
 
     KT = TypeVar("KT", bound=Hashable, covariant=True)
@@ -43,6 +41,8 @@ class _Parameters(NamedTuple):
     :ivar g2_stereo: Stereochemistry of the second graph
     :ivar g1_stereo_changes: Stereochemistry changes of the first graph
     :ivar g2_stereo_changes: Stereochemistry changes of the second graph
+    :ivar g1_bond_changes: Changed bonds of the first graph
+    :ivar g2_bond_changes: Changed bonds of the second graph
     """
 
     # Neighborhood
@@ -63,6 +63,8 @@ class _Parameters(NamedTuple):
 
     g1_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
     g2_stereo_changes: Mapping[AtomId, Mapping[Change, list[Stereo]]]
+    g1_bond_changes: Mapping[Bond, Change]
+    g2_bond_changes: Mapping[Bond, Change]
 
 
 class _State(NamedTuple):
@@ -145,6 +147,14 @@ def _bfs_layers(
         current_layer = next_layer
 
 
+def _bond_changes(graph: MolGraph) -> dict[Bond, Change]:
+    return {
+        bond: attrs["reaction"]
+        for bond, attrs in graph.bonds_with_attributes.items()
+        if "reaction" in attrs
+    }
+
+
 def _sanity_check_and_init(
     g1: StereoMolGraph | MolGraph,
     g2: StereoMolGraph | MolGraph,
@@ -156,12 +166,13 @@ def _sanity_check_and_init(
     stereo: bool = False,
     stereo_change: bool = False,
     subgraph: bool = False,
+    bond_change: bool = False,
 ) -> None | tuple[_Parameters, _State]:
     if stereo_change and not stereo:
         raise ValueError("Stereo change is only available for stereo graphs.")
 
-    g1_nbrhd = {a: g1.neighbors[a] for a in g1.atoms}
-    g2_nbrhd = {a: g2.neighbors[a] for a in g2.atoms}
+    g1_nbrhd = g1.neighbors
+    g2_nbrhd = g2.neighbors
 
     if not subgraph:
         if len(g1_nbrhd) != len(g2_nbrhd):
@@ -269,6 +280,8 @@ def _sanity_check_and_init(
         g2_stereo,
         g1_stereo_changes,
         g2_stereo_changes,
+        _bond_changes(g1) if bond_change else {},
+        _bond_changes(g2) if bond_change else {},
     )
 
     state = _State({}, {}, set(), set(g1_nbrhd), set(), set(g2_nbrhd))
@@ -286,14 +299,8 @@ def _wrap_all(
 
 
 def vf2pp_all_isomorphisms(
-    g1: MolGraph
-    | StereoMolGraph
-    | CondensedReactionGraph
-    | StereoCondensedReactionGraph,
-    g2: MolGraph
-    | StereoMolGraph
-    | CondensedReactionGraph
-    | StereoCondensedReactionGraph,
+    g1: MolGraph,
+    g2: MolGraph,
     atom_labels: None
     | tuple[
         np.ndarray[tuple[int], np.dtype[np.int64]],
@@ -302,41 +309,38 @@ def vf2pp_all_isomorphisms(
     stereo: bool = False,
     stereo_change: bool = False,
     subgraph: bool = False,
+    *,
+    bond_change: bool = False,
 ) -> Iterator[dict[AtomId, AtomId]]:
     r"""Find all isomorphisms between two graphs :cite:`papusha2026stereomolgraph`.
 
     :param g1: First graph
     :param g2: Second graph
-    :param atom_labels: Optional precomputed graph-ordered atom-label arrays for both
-                        graphs, if none defaults to color refinement.
+    :param atom_labels: Precomputed labels in each graph's atom order, replacing
+                        the default atom types. Encode any extra atom properties
+                        in the label hashes.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
                      (Currently only limited support and not well tested.)
+    :param bond_change: Require mapped bonds to agree on their reaction changes
+                        independently of atom labels and stereo. Reaction graph
+                        equality enables this automatically.
     :return: An iterator of all isomorphisms, where each isomorphism is represented as a
              dictionary mapping atom ids of g1 to atom ids of g2.
     """
     normalized_atom_labels = None
     if atom_labels is not None:
-        g1_atom_labels_array, g2_atom_labels_array = atom_labels
-
-        if len(g1_atom_labels_array) != len(g1.atoms):
+        labels1, labels2 = atom_labels
+        if len(labels1) != len(g1) or len(labels2) != len(g2):
             raise ValueError("atom_labels must contain one label for each atom.")
-        if len(g2_atom_labels_array) != len(g2.atoms):
-            raise ValueError("atom_labels must contain one label for each atom.")
-
-        g1_atom_labels_by_atom = {
-            atom: label
-            for atom, label in zip(g1.atoms, g1_atom_labels_array, strict=True)
-        }
-        g2_atom_labels_by_atom = {
-            atom: label
-            for atom, label in zip(g2.atoms, g2_atom_labels_array, strict=True)
-        }
-        normalized_atom_labels = (g1_atom_labels_by_atom, g2_atom_labels_by_atom)
+        normalized_atom_labels = (
+            dict(zip(g1.atoms, labels1, strict=True)),
+            dict(zip(g2.atoms, labels2, strict=True)),
+        )
 
     if params_state := _sanity_check_and_init(
-        g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph
+        g1, g2, normalized_atom_labels, stereo, stereo_change, subgraph, bond_change
     ):
         params, state = params_state
     else:
@@ -345,6 +349,8 @@ def vf2pp_all_isomorphisms(
     # setup helper function based on input parameters
 
     feasibility_funcs: list[Callable[[AtomId, AtomId, _State, _Parameters], bool]] = []
+    if bond_change:
+        feasibility_funcs.append(_bond_change_feasibility)
     if subgraph:
         feasibility_funcs.append(_subgraph_feasibility)
         if stereo:
@@ -352,14 +358,15 @@ def vf2pp_all_isomorphisms(
         if stereo_change:
             feasibility_funcs.append(_subgraph_stereo_change_feasibility)
 
-    elif not subgraph:
+    else:
+        if not g1:
+            yield {}
+            return
         feasibility_funcs.append(_graph_feasibility)
         if stereo:
             feasibility_funcs.append(_stereo_feasibility)
         if stereo_change:
             feasibility_funcs.append(_stereo_change_feasibility)
-    else:
-        raise ValueError("Invalid combination of parameters.")
 
     feasibility = _wrap_all(*feasibility_funcs)
     revert_state = _revert_state
@@ -418,6 +425,22 @@ def vf2pp_all_isomorphisms(
         else:  # if not feaseble
             mapping.pop(matching_atom)
             inverted_mapping.pop(candidate)
+
+
+def _bond_change_feasibility(
+    u: AtomId, v: AtomId, state: _State, params: _Parameters
+) -> bool:
+    """Compare bonds to mapped neighbors. Missing changes mean unchanged bonds."""
+    for n in params.g1_nbrhd[u]:
+        if n not in state.mapping:
+            continue
+        m = state.mapping[n]
+        if m not in params.g2_nbrhd[v]:
+            return False
+        bond1, bond2 = frozenset((u, n)), frozenset((v, m))
+        if params.g1_bond_changes.get(bond1) != params.g2_bond_changes.get(bond2):
+            return False
+    return True
 
 
 def _graph_feasibility(u: AtomId, v: AtomId, state: _State, params: _Parameters):
