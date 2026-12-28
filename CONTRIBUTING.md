@@ -16,6 +16,41 @@ Start from the intended base branch so that a pull request contains only the
 changes needed for its purpose. If a fix already exists on another branch,
 check whether it is present in `dev` and port only the relevant commits.
 
+### Pull request dependencies
+
+In the PR description, list the PRs that must merge first on a separate line.
+For example, the following declaration waits for both #60 and #61. Omit the
+line or use `<!-- dependencies: -->` for an independent PR.
+
+```markdown
+<!-- dependencies: 60, 61 -->
+```
+
+**Pull request dependencies** maintains one GitHub Actions comment on each
+open PR and one repository-wide graph in a comment on
+[issue #90](https://github.com/maxim-papusha/StereoMolGraph/issues/90).
+Each PR comment lists direct prerequisites and dependents. The tracker
+highlights PRs with no open prerequisites, including independent drafts.
+Arrows run from prerequisites to dependents. Expand the table for full
+titles and outstanding prerequisites in merge order.
+
+The workflow never edits PR or issue descriptions.
+Edit the declaration in the PR description to change the merge order.
+
+PR events signal a refresh on the default branch. The workflow also runs
+daily and on demand, so PRs with merge conflicts or older base branches
+can catch up if GitHub skips the event. It updates the same comment when
+the graph changes and recreates it if deleted.
+The **PR dependencies** commit status stays pending while a prerequisite
+is open or in draft. A missing PR, cycle, invalid declaration or prerequisite
+closed without merging fails the status. The bot comment explains the error.
+Temporary lookup failures are retried twice. If they persist, the refresh
+stops before publishing results. The previous comments and statuses remain.
+
+The status is advisory unless a branch rule requires it. Review the declaration
+itself, since PR authors can edit it. Check the target branch, CI and review
+before merging. The workflow never changes branches or merges PRs.
+
 ## Set up a development environment
 
 The package requires Python 3.10 or later. CI currently tests Python 3.10–3.13

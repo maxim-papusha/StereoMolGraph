@@ -1,0 +1,13 @@
+name: PR dependency event
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, closed, synchronize, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "The default branch workflow refreshes PR dependencies."

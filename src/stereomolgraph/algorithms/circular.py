@@ -165,7 +165,7 @@ def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Run the Circular Stereo Algorithm for StereoMolGraph.
+    """Run the Stereochemistry-Aware Circular Algorithm for StereoMolGraph.
 
     Initial labels encode element and isotope unless ``atom_labels`` is supplied
     in graph atom order. Stereo contributes from radius 1.
