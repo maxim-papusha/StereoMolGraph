@@ -171,7 +171,7 @@ def circular_stereo_generator(
     smg: StereoMolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Run the Circular Stereo Algorithm for StereoMolGraph.
+    """Run the Stereochemistry-Aware Circular Algorithm for StereoMolGraph.
 
     See :cite:`papusha2026circular`.
     """
