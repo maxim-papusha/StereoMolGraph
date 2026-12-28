@@ -19,6 +19,11 @@ Algorithms
       :link-type: doc
       :text-align: center
 
+   .. grid-item-card:: Stereoisomers
+      :link: isomers
+      :link-type: doc
+      :text-align: center
+
 .. toctree::
    :maxdepth: 1
    :hidden:
@@ -26,5 +31,6 @@ Algorithms
    isomorphism
    circular
    symmetry
+   isomers
 
 
