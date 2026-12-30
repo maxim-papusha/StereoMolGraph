@@ -10,7 +10,6 @@ from typing_extensions import Self, TypeVar, override
 
 from stereomolgraph.algorithms.circular import (
     color_refine_scrg,
-    label_hash,
     numpy_int_multiset_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
@@ -62,13 +61,12 @@ class StereoCondensedReactionGraph(StereoMolGraph, CondensedReactionGraph):
 
     @override
     def _compute_colors(self) -> np.ndarray:
-        labels = label_hash(self, atom_labels=("atom_type", "reaction"))
-        return color_refine_scrg(self, atom_labels=labels)
+        return color_refine_scrg(self)
 
     @override
     def _compute_hash(self) -> int:
         if self.n_atoms == 0:
-            return hash(self.__class__)
+            return 0
         return int(numpy_int_multiset_hash(self._get_colors()))
 
     @override
