@@ -13,4 +13,5 @@ API Reference
    coords
    ipython
    periodic_table
+   io
    experimental

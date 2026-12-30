@@ -57,6 +57,7 @@ def test_pre_022_nonrotatable_bond(parity):
     }
     graph = JSONHandler.json_deserialize(json.dumps({"StereoMolGraph": data}))
     assert isinstance(graph, StereoMolGraph)
+    assert "RigidBond33" in JSONHandler.json_serialize(graph)
     expected = RigidBond33(tuple(range(8)), parity)
     for result in (graph, _roundtrip(graph)):
         assert result.bond_stereo[frozenset((3, 4))] == expected
