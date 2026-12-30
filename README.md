@@ -24,13 +24,18 @@ StereoMolGraph (SMG) is a library for graph representation of molecules and reac
 ## Design philosophy
 
 - Unopinionated about bond orders, charge and electronic state
-- SMG focuses just on the connectivity and stereochemistry. 
+- Graph matching uses elements, isotopes and connectivity by default.
+  Stereo graphs also distinguish stereochemistry.
 - Stereochemistry describes relative spatial arrangement. No absolute stereochemistry.
 - Transparent: Simple 2D visualization in IPython notebooks
 
 ## RDKit interoperability notes
 
 - Hydrogens must be explicit for bidirectional conversion.
+- Isotope mass numbers are preserved. For example, use
+  `graph.add_atom(1, "H", isotope=2)` for deuterium. The default mass number
+  is zero (unspecified). Hydrogen isotopes contribute to neighboring circular
+  fingerprints even when hydrogens are excluded as centers.
 - Supports tetrahedral and non tetrahedral stereochemistry during conversion.
 - Bond orders, charges, unpaired electrons and other properties are not used!
 

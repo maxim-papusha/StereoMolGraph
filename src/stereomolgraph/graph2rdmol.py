@@ -103,6 +103,7 @@ def mol_graph_to_rdmol(
         if atom_type is None:
             raise RuntimeError(atom, graph.atoms, graph.atom_types)
         rd_atom = Chem.Atom(SYMBOLS[atom_type])
+        rd_atom.SetIsotope(graph.get_atom_isotope(atom))
         rd_atom.SetNoImplicit(True)
         atom_index = mol.AddAtom(rd_atom)
         idx_map_num_dict[atom_index] = atom
@@ -412,6 +413,8 @@ def stereo_mol_graph_to_rdmol(
             mol=mol,
             idx_map_num_dict=idx_map_num_dict,
         )
+        # Preserve alkene stereo when the substituents differ only by isotope.
+        Chem.SetDoubleBondNeighborDirections(mol)
 
     return mol, idx_map_num_dict
 

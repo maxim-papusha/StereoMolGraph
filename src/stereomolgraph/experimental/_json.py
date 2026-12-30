@@ -48,11 +48,10 @@ class JSONHandler:
         graph_type = type(graph).__name__
 
         atoms_dict = sorted(
-            (
-                atom,
-                SYMBOLS[a_type],
+            (atom, SYMBOLS[element], isotope) if isotope else (atom, SYMBOLS[element])
+            for atom, element, isotope in zip(
+                graph.atoms, graph.atom_types, graph.isotopes
             )
-            for atom, a_type in zip(graph.atoms, graph.atom_types)
         )
 
         data: dict[str, Any] = {"Atoms": atoms_dict}
@@ -154,8 +153,8 @@ class JSONHandler:
 
         graph = graph_cls()
 
-        for atom_id, atom_type in graph_payload.get("Atoms", []):
-            graph.add_atom(int(atom_id), atom_type)
+        for atom_id, atom_type, *mass in graph_payload.get("Atoms", []):
+            graph.add_atom(int(atom_id), atom_type, *mass)
 
         for bond_entry in graph_payload.get("Bonds", []):
             graph.add_bond(*map(int, bond_entry))

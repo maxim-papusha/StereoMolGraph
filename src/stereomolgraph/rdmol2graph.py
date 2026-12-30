@@ -33,7 +33,9 @@ def mol_graph_from_rdmol(
         id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
     for atom in rdmol.GetAtoms():
-        graph.add_atom(id_atom_map[atom.GetIdx()], atom.GetSymbol())
+        graph.add_atom(
+            id_atom_map[atom.GetIdx()], atom.GetSymbol(), isotope=atom.GetIsotope()
+        )
 
     for bond in rdmol.GetBonds():
         graph.add_bond(
@@ -177,7 +179,9 @@ class RDMol2StereoMolGraph:
             id_atom_map = {atom.GetIdx(): atom.GetIdx() for atom in rdmol.GetAtoms()}
 
         for atom in rdmol.GetAtoms():
-            graph.add_atom(id_atom_map[atom.GetIdx()], atom.GetSymbol())
+            graph.add_atom(
+                id_atom_map[atom.GetIdx()], atom.GetSymbol(), isotope=atom.GetIsotope()
+            )
 
         for bond in rdmol.GetBonds():
             graph.add_bond(
@@ -265,7 +269,7 @@ class RDMol2StereoMolGraph:
         for bond in (
             b
             for b in rdmol.GetBonds()
-            if (rd_bond_stereo := b.GetStereo()) in self._rd_atrop.keys()
+            if (rd_bond_stereo := b.GetStereo()) != Chem.BondStereo.STEREONONE
             or b.GetIsAromatic()
             or b.GetBondType() == Chem.rdchem.BondType.DOUBLE
         ):
@@ -372,11 +376,16 @@ class RDMol2StereoMolGraph:
                 assert len(bond_atoms) == 6
                 bond_stereo = PlanarBond(bond_atoms, 0)
 
-            elif bond.GetBondType() == Chem.rdchem.BondType.AROMATIC or (
-                bond.GetBondType() == Chem.rdchem.BondType.DOUBLE
-                and rd_bond_stereo == Chem.BondStereo.STEREONONE
+            elif rd_bond_stereo in (
+                Chem.BondStereo.STEREONONE,
+                Chem.BondStereo.STEREOANY,
             ):
-                # Find rings with bond begin_idx-end_idx, sort by aromatic first then size
+                # Do not infer a configuration for explicitly unknown stereo.
+                rings_to_check = (
+                    Chem.GetSymmSSSR(rdmol)
+                    if rd_bond_stereo == Chem.BondStereo.STEREONONE
+                    else ()
+                )
                 rings = [
                     (
                         all(
@@ -388,7 +397,7 @@ class RDMol2StereoMolGraph:
                         len(r),
                         list(r),
                     )
-                    for r in Chem.GetSymmSSSR(rdmol)
+                    for r in rings_to_check
                     if begin_idx in r and end_idx in r
                 ]
                 rings.sort(key=lambda x: (x[0], x[1]), reverse=True)

@@ -11,6 +11,7 @@
 - Fix a circular stereo hash collision that could make graph equality raise for
   two-atom molecules such as HCl. Stereo fingerprint values may change for
   graphs containing bonded atoms without defined atom stereo.
+- Preserve isotopes in graph matching, circular fingerprints, reactions, RDKit and JSON.
 
 ### Fixed
 

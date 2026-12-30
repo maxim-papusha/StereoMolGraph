@@ -77,13 +77,21 @@ def numpy_int_multiset_hash(
 
 def label_hash(
     mg: MolGraph,
-    atom_labels: Collection[str] = ("atom_type",),
+    atom_labels: Collection[str] = ("atom_type", "isotope"),
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
     """Generates a hash for each atom based on choosen attributes.
+
+    Initial labels include the element and isotope mass number by default.
+    Pass ``("atom_type",)`` for element-only labels.
 
     :param mg: MolGraph object containing the atoms.
     :param atom_labels: Iterable of attribute names to use for hashing.
     """
+    if frozenset(atom_labels) == {"atom_type", "isotope"}:
+        # The stride exceeds every atomic number and preserves unlabeled elements.
+        elements = np.asarray(mg.atom_types, dtype=np.int64)
+        masses = np.asarray(mg.isotopes, dtype=np.int64)
+        return elements + 127 * masses
     if atom_labels == ("atom_type",):
         atom_hash = mg.atom_types
     else:
@@ -114,7 +122,7 @@ def circular_generator(
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
 
-    atom_hash = label_hash(mg, ("atom_type",)) if atom_labels is None else atom_labels
+    atom_hash = label_hash(mg) if atom_labels is None else atom_labels
     atom_hash_view = atom_hash.view()
     atom_hash_view.setflags(write=False)
     yield atom_hash_view
@@ -180,9 +188,7 @@ def circular_stereo_generator(
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
 
-    init_atom_hash = (
-        label_hash(smg, ("atom_type",)) if atom_labels is None else atom_labels
-    )
+    init_atom_hash = label_hash(smg) if atom_labels is None else atom_labels
     atom_hash = np.append(init_atom_hash, 0)  # 0 for "None" in Stereo.atoms
 
     atom_hash_view = atom_hash[:-1].view()
@@ -584,18 +590,13 @@ def color_refine_scrg(
 
 def color_refine_hash_mg(graph: MolGraph) -> int:
     """Color-refined hash for plain `MolGraph` objects."""
-    initial_color_array = np.array(graph.atom_types, dtype=np.int64)
-    color_array = color_refine_mg(graph, atom_labels=initial_color_array)
+    color_array = color_refine_mg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
 
 def color_refine_hash_smg(graph: StereoMolGraph) -> int:
-    """Color-refined hash for `StereoMolGraph` objects.
-
-    Drops the extra sentinel slot the stereo generator appends.
-    """
-    initial_color_array = np.array(graph.atom_types, dtype=np.int64)
-    color_array = color_refine_smg(graph, atom_labels=initial_color_array)
+    """Color-refined hash for `StereoMolGraph` objects."""
+    color_array = color_refine_smg(graph)
     return int(numpy_int_multiset_hash(color_array))
 
 

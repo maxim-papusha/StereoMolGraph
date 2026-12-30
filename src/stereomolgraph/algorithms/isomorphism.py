@@ -197,7 +197,7 @@ def _sanity_check_and_init(
     if not subgraph and g1_labels_counter != g2_labels_counter:
         return None
 
-    elif subgraph and g1_labels_counter > g2_labels_counter:
+    elif subgraph and not (g1_labels_counter <= g2_labels_counter):
         return None
 
     g1_stereo: defaultdict[AtomId, list[Stereo]] = defaultdict(list)
@@ -307,8 +307,8 @@ def vf2pp_all_isomorphisms(
 
     :param g1: First graph
     :param g2: Second graph
-    :param atom_labels: Optional precomputed graph-ordered atom-label arrays for both
-                        graphs, if none defaults to color refinement.
+    :param atom_labels: Optional labels in each graph's atom order. Supplied
+                        labels replace the default element and isotope labels.
     :param stereo: Whether to consider stereochemistry in the isomorphism
     :param stereo_change: Whether to consider stereochemistry changes in the isomorphism
     :param subgraph: Whether to find subgraph isomorphisms instead of graph isomorphisms
