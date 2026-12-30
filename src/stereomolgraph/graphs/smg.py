@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 import numpy as np
 from typing_extensions import override
 
-from stereomolgraph.algorithms.circular import color_refine_smg
+from stereomolgraph.algorithms.circular import (
+    color_refine_smg,
+    numpy_int_multiset_hash,
+)
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import AtomId, Bond, MolGraph
@@ -65,6 +68,13 @@ class StereoMolGraph(MolGraph):
     @override
     def _compute_colors(self) -> np.ndarray:
         return color_refine_smg(self)
+
+    @override
+    def _compute_hash(self) -> int:
+        if self.n_atoms == 0:
+            return hash(self.__class__)
+        else:
+            return int(numpy_int_multiset_hash(self._get_colors()))
 
 
     @override

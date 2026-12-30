@@ -25,6 +25,32 @@ contains the format ``version`` (currently 1), graph ``type`` and graph ``data``
 The writer keeps atom IDs. To compare numbered graphs, first apply
 :doc:`canonical atom numbering <algorithms/canon>`.
 
+Atom and bond attributes
+------------------------
+
+All four graph types preserve extra atom and bond attributes with JSON-compatible
+values. The writer stores the element and optional isotope mass number in
+``Atoms``. It writes extra attributes in ``Atom Attributes`` as ``[id, attributes]``
+and in ``Bond Attributes`` as ``[[i, j], attributes]``, with numeric atom IDs.
+Sites without extra attributes have no entry in these sections.
+
+.. doctest::
+
+   >>> from stereomolgraph import CondensedReactionGraph
+   >>> reaction = CondensedReactionGraph()
+   >>> reaction.add_atom(7, "C", isotope=13, charge=-1)
+   >>> reaction.add_atom(3, "H")
+   >>> reaction.add_formed_bond(7, 3, bond_order=1)
+   >>> restored = json.loads(json.dumps(reaction))
+   >>> restored.get_atom_attribute(7, "charge")
+   -1
+   >>> restored.get_bond_attribute(3, 7, "bond_order")
+   1
+
+For reaction graphs, ``Changes`` records which bonds break, exist only at the
+transition state or form. Extra attributes on these bonds stay in the same
+``Bond Attributes`` section as those on unchanged bonds.
+
 Using Python's json module
 --------------------------
 

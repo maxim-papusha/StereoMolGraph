@@ -66,24 +66,66 @@ def test_stdlib_graph_codecs(graph_cls):
     graph = graph_cls()
     graph.add_atom(7, "C", isotope=13)
     graph.add_atom(3, "H")
+    graph.set_atom_attribute(7, "charge", -1)
     if isinstance(graph, CondensedReactionGraph):
         graph.add_bond(7, 3, reaction=Change.FORMED)
     else:
         graph.add_bond(7, 3)
+    graph.set_bond_attribute(7, 3, "bond_order", 1)
 
     payload = json.dumps(graph)
+    data = stdjson.loads(payload)["data"]
+    assert data["Atoms"] == [[3, "H"], [7, "C", 13]]
+    assert data["Atom Attributes"] == [[7, {"charge": -1}]]
+    assert data["Bond Attributes"] == [[[3, 7], {"bond_order": 1}]]
     assert json.JSONEncoder().encode(graph) == payload
     assert stdjson.dumps(graph, cls=json.JSONEncoder) == payload
     decoder = json.JSONDecoder()
     restored = decoder.decode(payload)
     assert type(restored) is graph_cls
     assert restored.frozen
+    assert restored.atoms_with_attributes == graph.atoms_with_attributes
+    assert restored.bonds_with_attributes == graph.bonds_with_attributes
     assert json.dumps(restored) == payload
     result, end = decoder.raw_decode(payload + " next")
     assert result == graph
     assert end == len(payload)
     with pytest.raises(stdjson.JSONDecodeError):
         decoder.decode(payload + " next")
+
+
+def test_migrate_attributes_on_changed_bonds():
+    metadata = {"labels": ["temporary"], "order": None}
+    legacy = {
+        "CondensedReactionGraph": {
+            "Atoms": [[7, "C"], [2, "H"], [10, "O"]],
+            "Broken Bonds": [[7, 2]],
+            "Fleeting Bonds": [[10, 7]],
+            "Formed Bonds": [[10, 2]],
+            "Atom Attributes": [[7, {"isotope": 13, "charge": 0}]],
+            "Bond Attributes": [
+                [[10, 7], {"metadata": metadata}],
+                [[10, 2], {"bond_order": 1}],
+                [[7, 2], {"bond_order": 1}],
+            ],
+        }
+    }
+    graph = JSONHandler.json_deserialize(stdjson.dumps(legacy))
+    payload = json.dumps(graph)
+    data = stdjson.loads(payload)["data"]
+    assert data["Atom Attributes"] == [[7, {"charge": 0}]]
+    assert data["Bond Attributes"] == [
+        [[2, 7], {"bond_order": 1}],
+        [[2, 10], {"bond_order": 1}],
+        [[7, 10], {"metadata": metadata}],
+    ]
+    restored = json.loads(payload)
+    assert restored.get_atom_isotope(7) == 13
+    assert restored.get_broken_bonds() == {frozenset((2, 7))}
+    assert restored.get_fleeting_bonds() == {frozenset((7, 10))}
+    assert restored.get_formed_bonds() == {frozenset((2, 10))}
+    assert restored.atoms_with_attributes == graph.atoms_with_attributes
+    assert restored.bonds_with_attributes == graph.bonds_with_attributes
 
 
 def test_stdlib_nested_graphs():

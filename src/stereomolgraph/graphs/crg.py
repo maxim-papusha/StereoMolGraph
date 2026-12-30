@@ -5,7 +5,10 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import override
 
-from stereomolgraph.algorithms.circular import color_refine_crg
+from stereomolgraph.algorithms.circular import (
+    color_refine_crg,
+    numpy_int_multiset_hash,
+)
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
 from stereomolgraph.coords import BondsFromDistance
 from stereomolgraph.graphs.mg import Bond, MolGraph
@@ -48,6 +51,13 @@ class CondensedReactionGraph(MolGraph):
     @override
     def _compute_colors(self) -> np.ndarray:
         return color_refine_crg(self)
+
+    @override
+    def _compute_hash(self) -> int:
+        if self.n_atoms == 0:
+            return hash(self.__class__)
+        else:
+            return int(numpy_int_multiset_hash(self._get_colors()))
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -192,40 +202,66 @@ class CondensedReactionGraph(MolGraph):
         return active_atoms
 
     def reactant(self, keep_attributes: bool = True) -> MolGraph:
-        """Return the reactant with unchanged and broken bonds.
+        """Reactant of the reaction
+
+        Creates the reactant of the reaction.
+        Formed bonds are not present in the reactant.
 
         :param keep_attributes: Keep extra atom and bond attributes.
             Elements and isotopes are always retained.
+        :return: Reactant of the reaction
         """
-        return self._reaction_side(Change.BROKEN, keep_attributes)
+        product = MolGraph()
+        for atom in self.atoms:
+            if keep_attributes is True:
+                attrs = self._atom_attrs[atom]
+            else:
+                attrs = {
+                    "atom_type": self.get_atom_type(atom),
+                    "isotope": self.get_atom_isotope(atom),
+                }
+            product.add_atom(atom, **attrs)
+        for bond in self.bonds:
+            bond_reaction = self._bond_attrs[bond].get("reaction", None)
+            if bond_reaction is None or bond_reaction == Change.BROKEN:
+                if keep_attributes is True:
+                    attrs = self._bond_attrs[bond].copy()
+                    attrs.pop("reaction", None)
+                else:
+                    attrs = {}
+                product.add_bond(*bond, **attrs)
+        return product
 
     def product(self, keep_attributes: bool = True) -> MolGraph:
-        """Return the product with unchanged and formed bonds.
+        """Product of the reaction
+
+        Creates the product of the reaction.
+        Broken bonds are not present in the product.
 
         :param keep_attributes: Keep extra atom and bond attributes.
             Elements and isotopes are always retained.
+        :return: Product of the reaction
         """
-        return self._reaction_side(Change.FORMED, keep_attributes)
-
-    def _reaction_side(
-        self, included_change: Change, keep_attributes: bool
-    ) -> MolGraph:
-        graph = MolGraph()
-        for atom, attrs in self._atom_attrs.items():
-            if keep_attributes:
-                graph._atom_attrs[atom] = attrs.copy()
+        product = MolGraph()
+        for atom in self.atoms:
+            if keep_attributes is True:
+                attrs = self._atom_attrs[atom]
             else:
-                graph.add_atom(
-                    atom, attrs["atom_type"], isotope=attrs.get("isotope", 0)
-                )
-
-        for bond, attrs in self._bond_attrs.items():
-            if attrs.get("reaction") in (None, included_change):
-                graph.add_bond(*bond)
-                if keep_attributes:
-                    graph._bond_attrs[bond].update(attrs)
-                    graph._bond_attrs[bond].pop("reaction", None)
-        return graph
+                attrs = {
+                    "atom_type": self.get_atom_type(atom),
+                    "isotope": self.get_atom_isotope(atom),
+                }
+            product.add_atom(atom, **attrs)
+        for bond in self.bonds:
+            bond_reaction = self._bond_attrs[bond].get("reaction", None)
+            if bond_reaction is None or bond_reaction == Change.FORMED:
+                if keep_attributes is True:
+                    attrs = self._bond_attrs[bond].copy()
+                    attrs.pop("reaction", None)
+                else:
+                    attrs = {}
+                product.add_bond(*bond, **attrs)
+        return product
 
     def ts(self) -> MolGraph:
         return MolGraph(self)

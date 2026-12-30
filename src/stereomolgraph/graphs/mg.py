@@ -64,10 +64,11 @@ class MolGraph:
             self._neighbors = deepcopy(mol_graph._neighbors)
             self._bond_attrs = deepcopy(mol_graph._bond_attrs)
         else:
-            self._atom_attrs = {}
+            self._atom_attrs = defaultdict(dict)
             self._neighbors = defaultdict(set)
-            self._bond_attrs = {}
+            self._bond_attrs = defaultdict(dict)
         self._frozen = frozen
+
 
     def _compute_colors(self) -> np.ndarray:
         """Compute the color refinement array. Override in subclasses."""
@@ -84,9 +85,9 @@ class MolGraph:
         return colors
 
     def _compute_hash(self) -> int:
-        """Compute the graph hash from its refined atom colors."""
+        """Compute the graph hash. Override in subclasses."""
         if self.n_atoms == 0:
-            return 0
+            return hash(self.__class__)
         return int(numpy_int_multiset_hash(self._get_colors()))
 
 
@@ -170,11 +171,11 @@ class MolGraph:
         return tuple(attrs.get("isotope", 0) for attrs in self._atom_attrs.values())
 
     @property
-    def atoms_with_attributes(self) -> Mapping[AtomId, Mapping[str, Any]]:
-        """Read-only atom attributes. Use set_atom_attribute to edit them."""
-        return MappingProxyType(
-            {atom: MappingProxyType(attrs) for atom, attrs in self._atom_attrs.items()}
-        )
+    def atoms_with_attributes(self) -> Mapping[AtomId, dict[str, Any]]:
+        """
+        :return: Returns all atoms in the MolGraph with their attributes
+        """
+        return MappingProxyType(self._atom_attrs)
 
     @property
     def bonds(self) -> Collection[Bond]:
@@ -184,11 +185,11 @@ class MolGraph:
         return self._bond_attrs.keys()  # type: ignore Dicts keep the order!
 
     @property
-    def bonds_with_attributes(self) -> Mapping[Bond, Mapping[str, Any]]:
-        """Read-only bond attributes. Use set_bond_attribute to edit them."""
-        return MappingProxyType(
-            {bond: MappingProxyType(attrs) for bond, attrs in self._bond_attrs.items()}
-        )
+    def bonds_with_attributes(self) -> Mapping[Bond, dict[str, Any]]:
+        """
+        :return: Returns all bonds in the MolGraph with their attributes
+        """
+        return MappingProxyType(self._bond_attrs)
 
     @property
     def neighbors(self) -> Mapping[AtomId, frozenset[AtomId]]:
@@ -280,7 +281,9 @@ class MolGraph:
         :raises ValueError: Unknown element for ``atom_type``.
         """
         self._check_mutable()
-        attrs = self._atom_attrs[atom]
+        attrs = self._atom_attrs.get(atom)
+        if attrs is None:
+            raise KeyError(atom)
         if attr == "atom_type":
             try:
                 value = PERIODIC_TABLE[value]
@@ -512,20 +515,20 @@ class MolGraph:
         :param atoms: Iterable of atom ids to be
         :return: Subgraph
         """
-        atom_attrs = {atom: self._atom_attrs[atom].copy() for atom in atoms}
-        new_atoms = atom_attrs.keys()
+        new_atoms = set(atoms)
+        atom_attrs = {atom: self._atom_attrs[atom] for atom in atoms}
         bond_attrs = {
-            bond: attrs.copy()
+            bond: attrs
             for bond, attrs in self._bond_attrs.items()
-            if new_atoms >= bond
+            if new_atoms.issuperset(bond)
         }
         neighbors = {
-            atom: {n for n in self._neighbors.get(atom, ()) if n in new_atoms}
+            atom: {n for n in self._neighbors[atom] if n in new_atoms}
             for atom in new_atoms
         }
         new_graph = self.__class__()
         new_graph._atom_attrs = atom_attrs
-        new_graph._neighbors = defaultdict(set, neighbors)
+        new_graph._neighbors = neighbors
         new_graph._bond_attrs = bond_attrs
         return new_graph
 
@@ -557,9 +560,7 @@ class MolGraph:
         }
 
         bond_attrs = {
-            Bond({mapping.get(atom, atom) for atom in bond}): (
-                attrs.copy() if copy else attrs
-            )
+            Bond({mapping.get(atom, atom) for atom in bond}): attrs
             for bond, attrs in self._bond_attrs.items()
         }
         if copy is True:
@@ -651,12 +652,8 @@ class MolGraph:
         """
         new_graph = cls()
         for mol_graph in mol_graphs:
-            new_graph._atom_attrs.update(
-                (atom, attrs.copy()) for atom, attrs in mol_graph._atom_attrs.items()
-            )
-            new_graph._bond_attrs.update(
-                (bond, attrs.copy()) for bond, attrs in mol_graph._bond_attrs.items()
-            )
+            new_graph._atom_attrs.update(mol_graph._atom_attrs)
+            new_graph._bond_attrs.update(mol_graph._bond_attrs)
 
             for atom, neighbors in mol_graph._neighbors.items():
                 new_graph._neighbors[atom].update(neighbors)

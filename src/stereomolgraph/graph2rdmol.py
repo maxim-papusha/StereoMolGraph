@@ -12,7 +12,7 @@ from stereomolgraph.graphs.mg import AtomId, MolGraph
 from stereomolgraph.graphs.scrg import StereoCondensedReactionGraph
 from stereomolgraph.graphs.smg import StereoMolGraph
 from stereomolgraph.periodic_table import SYMBOLS
-from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph, _allene_from_neighbors
+from stereomolgraph.rdmol2graph import RDMol2StereoMolGraph, _allene_atoms
 from stereomolgraph.stereodescriptors import (
     Allene,
     AtropBond,
@@ -117,14 +117,19 @@ def mol_graph_to_rdmol(
 ) -> tuple[Chem.rdchem.RWMol, dict[RDKitAtomId, AtomId]]:
     mol = Chem.RWMol()
 
+    atom_types_strings = []
     idx_map_num_dict = {}
 
     for atom in graph.atoms:
-        rd_atom = Chem.Atom(SYMBOLS[graph.get_atom_type(atom)])
+        atom_type = graph.get_atom_attribute(atom, "atom_type")
+        if atom_type is None:
+            raise RuntimeError(atom, graph.atoms, graph.atom_types)
+        rd_atom = Chem.Atom(SYMBOLS[atom_type])
         rd_atom.SetIsotope(graph.get_atom_isotope(atom))
         rd_atom.SetNoImplicit(True)
         atom_index = mol.AddAtom(rd_atom)
         idx_map_num_dict[atom_index] = atom
+        atom_types_strings.append(atom_type)
         try:
             mol.GetAtomWithIdx(atom_index).SetAtomMapNum(atom)
         except OverflowError as e:
@@ -231,7 +236,12 @@ def stereo_mol_graph_to_rdmol(
             rd_atom.SetChiralTag(rd_stereo)
 
         elif isinstance(a_stereo, Allene):
-            basis = _allene_from_neighbors(rd_atom, idx_map_num_dict, 1)
+            for bond in rd_atom.GetBonds():
+                bond.SetBondType(Chem.BondType.DOUBLE)
+            indices = _allene_atoms(rd_atom)
+            if indices is None:
+                raise ValueError("An allene needs C=C=C with two ligands per end")
+            basis = Allene(tuple(idx_map_num_dict[i] for i in indices), 1)
             if a_stereo.includes(basis):
                 permutation = 0 if a_stereo.parity is None else 1
             elif a_stereo == basis.invert():
@@ -239,8 +249,6 @@ def stereo_mol_graph_to_rdmol(
             else:
                 raise ValueError("Allene stereo atoms do not match connectivity")
 
-            for bond in rd_atom.GetBonds():
-                bond.SetBondType(Chem.BondType.DOUBLE)
             rd_atom.SetChiralTag(Chem.ChiralType.CHI_ALLENE)
             rd_atom.SetUnsignedProp("_chiralPermutation", permutation)
 
@@ -358,29 +366,50 @@ def stereo_mol_graph_to_rdmol(
         assert {a1, a2} == {new_a1, new_a2}
 
         if isinstance(b_stereo, PlanarBond):
+            # mol.GetAtomWithIdx(rd_a1).SetHybridization(Chem.HybridizationType.SP2)
+            # mol.GetAtomWithIdx(rd_a2).SetHybridization(Chem.HybridizationType.SP2)
+ 
             if b_stereo.parity is None:
                 rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOANY)
                 continue
 
-            left_top, left_bottom, _, _, right_top, right_bottom = b_stereo.atoms
-            # Prefer a pair on the same side when both substituents are present.
-            for left, right, stereo in (
-                (left_top, right_top, Chem.BondStereo.STEREOZ),
-                (left_bottom, right_bottom, Chem.BondStereo.STEREOZ),
-                (left_top, right_bottom, Chem.BondStereo.STEREOE),
-                (left_bottom, right_top, Chem.BondStereo.STEREOE),
-            ):
-                if left is None or right is None:
-                    continue
-                if a1 != new_a1:
-                    left, right = right, left
-                rd_bond.SetStereoAtoms(map_num_idx_dict[left], map_num_idx_dict[right])
-                rd_bond.SetStereo(stereo)
-                break
-            else:
-                raise ValueError(
-                    f"Planar stereo needs a substituent at each end: {b_stereo}"
+            if (a1, a2) == (new_a2, new_a1):
+                b_stereo = b_stereo.__class__(
+                    atoms=tuple(b_stereo.atoms[i] for i in (4, 5, 3, 2, 0, 1)),
+                    parity=b_stereo.parity,
                 )
+                rd_bond.SetBondType(Chem.BondType.DOUBLE)
+
+            if b_stereo.atoms[0] and b_stereo.atoms[4]:
+                rd_bond.SetStereoAtoms(
+                    map_num_idx_dict[b_stereo.atoms[0]],
+                    map_num_idx_dict[b_stereo.atoms[4]],
+                )
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOZ)
+            elif b_stereo.atoms[1] and b_stereo.atoms[5]:
+                rd_bond.SetStereoAtoms(
+                    map_num_idx_dict[b_stereo.atoms[1]],
+                    map_num_idx_dict[b_stereo.atoms[5]],
+                )
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOZ)
+            elif b_stereo.atoms[0] and b_stereo.atoms[5]:
+                rd_bond.SetStereoAtoms(
+                    map_num_idx_dict[b_stereo.atoms[0]],
+                    map_num_idx_dict[b_stereo.atoms[5]],
+                )
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOE)
+            elif b_stereo.atoms[1] and b_stereo.atoms[4]:
+                rd_bond.SetStereoAtoms(
+                    map_num_idx_dict[b_stereo.atoms[1]],
+                    map_num_idx_dict[b_stereo.atoms[4]],
+                )
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREOE)
+
+            else:
+                raise Exception(f"something wrong with {b_stereo}")
+
+            if b_stereo.parity is None:
+                rd_bond.SetStereo(Chem.rdchem.BondStereo.STEREONONE)
 
         elif isinstance(b_stereo, AtropBond):
             # RDKit reads the tag relative to the lowest-index neighbor at each end.
@@ -422,7 +451,12 @@ def stereo_mol_graph_to_rdmol(
                 )
 
     if generate_bond_orders:
-        # SMILES uses directions on the single bonds next to a stereogenic double bond.
+        mol = set_bond_orders(
+            graph=graph,
+            mol=mol,
+            idx_map_num_dict=idx_map_num_dict,
+        )
+        # Preserve alkene stereo when the substituents differ only by isotope.
         Chem.SetDoubleBondNeighborDirections(mol)
 
     return mol, idx_map_num_dict
