@@ -1,5 +1,7 @@
 """Regression tests for isotope-aware molecular graphs."""
 
+import json
+
 import numpy as np
 import pytest
 from rdkit import Chem
@@ -8,8 +10,11 @@ from stereomolgraph import MolGraph, StereoCondensedReactionGraph, StereoMolGrap
 from stereomolgraph.algorithms.circular import (
     circular_fingerprint,
     circular_stereo_fingerprint,
+    label_hash,
 )
 from stereomolgraph.algorithms.isomorphism import vf2pp_all_isomorphisms
+from stereomolgraph.algorithms.symmetry import symmetry_number
+from stereomolgraph.experimental import JSONHandler
 
 
 def test_isotope_lookup_does_not_create_atoms():
@@ -19,6 +24,29 @@ def test_isotope_lookup_does_not_create_atoms():
     with pytest.raises(KeyError):
         graph.get_atom_isotope(99)
     assert graph.atom_types == (6,)
+
+
+def test_isotopes_break_hydrogen_symmetry():
+    water = StereoMolGraph.from_rdmol(Chem.AddHs(Chem.MolFromSmiles("O")))
+    assert symmetry_number(water) == 2
+    hdo = water.copy()
+    hdo.set_atom_attribute(1, "isotope", 2)
+    assert symmetry_number(hdo) == 1
+    assert hdo != water
+    np.testing.assert_array_equal(label_hash(hdo, ("atom_type",)), label_hash(water))
+    assert hash(hdo.freeze()) != hash(water.freeze())
+
+
+def test_json_keeps_mass_only_on_labeled_atoms():
+    graph = MolGraph()
+    graph.add_atom(7, "C", isotope=13)
+    graph.add_atom(3, "H")
+    graph.add_bond(7, 3)
+    payload = JSONHandler.json_serialize(graph)
+    assert json.loads(payload)["MolGraph"]["Atoms"] == [[3, "H"], [7, "C", 13]]
+    restored = JSONHandler.json_deserialize(payload)
+    assert restored.get_atom_isotope(3) == 0
+    assert restored.get_atom_isotope(7) == 13
 
 
 def test_isotope_matching_and_custom_labels():
