@@ -87,7 +87,7 @@ class MolGraph:
     def _compute_hash(self) -> int:
         """Compute the graph hash. Override in subclasses."""
         if self.n_atoms == 0:
-            return hash(self.__class__)
+            return 0
         return int(numpy_int_multiset_hash(self._get_colors()))
 
 

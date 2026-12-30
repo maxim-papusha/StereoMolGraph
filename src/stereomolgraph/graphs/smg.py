@@ -74,7 +74,7 @@ class StereoMolGraph(MolGraph):
     @override
     def _compute_hash(self) -> int:
         if self.n_atoms == 0:
-            return hash(self.__class__)
+            return 0
         else:
             return int(numpy_int_multiset_hash(self._get_colors()))
 

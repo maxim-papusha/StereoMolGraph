@@ -1,15 +1,88 @@
 import numpy as np
+import pytest
 from rdkit import Chem
 
 from stereomolgraph.algorithms.circular import (
+    _numpy_int_tuple_hash,
     circular_fingerprint,
+    circular_generator,
     circular_stereo_fingerprint,
     circular_stereo_generator,
     color_refine_hash_smg,
     color_refine_smg,
+    label_hash,
+    reaction_circular_generator,
 )
-from stereomolgraph.graphs import MolGraph, StereoMolGraph
+from stereomolgraph.graphs import (
+    Change,
+    CondensedReactionGraph,
+    MolGraph,
+    StereoCondensedReactionGraph,
+    StereoMolGraph,
+)
 from stereomolgraph.stereodescriptors import AtropBond, PlanarBond, Tetrahedral
+
+
+def test_custom_labels_use_ordered_integer_values_and_presence_flags():
+    graph = MolGraph()
+    graph.add_atom(7, "C")
+    graph.add_atom(3, "C", charge=None)
+    graph.add_atom(4, "C", charge=0)
+    graph.add_atom(9, "C", charge=np.int64(-1))
+
+    labels = label_hash(graph, ("charge", "atom_type"))
+    np.testing.assert_array_equal(labels, label_hash(graph, ("atom_type", "charge")))
+    assert labels[0] == labels[1]
+    assert len(set(labels)) == 3
+    assert labels[3] == _numpy_int_tuple_hash(np.array([1, 6, 1, -1], dtype=np.int64))
+
+
+def test_custom_labels_require_signed_64_bit_integers():
+    graph = MolGraph()
+    graph.add_atom(0, "C", charge=0.5)
+    with pytest.raises(TypeError, match="charge"):
+        label_hash(graph, ("charge",))
+    graph.set_atom_attribute(0, "charge", 2**63)
+    with pytest.raises(OverflowError):
+        label_hash(graph, ("charge",))
+
+
+def test_reaction_sides_refine_independently_from_the_same_initial_labels():
+    reaction = CondensedReactionGraph()
+    reaction.add_atom(0, "C")
+    reaction.add_atom(1, "O")
+    reaction.add_formed_bond(0, 1)
+    labels = np.array([3, 5], dtype=np.int64)
+    gen = reaction_circular_generator(reaction, atom_labels=labels)
+    next(gen)
+    first = next(gen)
+    np.testing.assert_array_equal(labels, [3, 5])
+
+    product = circular_generator(reaction.product(), atom_labels=labels)
+    next(product)
+    refined = next(product)
+    # The reactant is disconnected, and the TS and product both have one bond.
+    expected = _numpy_int_tuple_hash(np.column_stack((labels, refined, refined)))
+    np.testing.assert_array_equal(first, expected)
+
+
+@pytest.mark.parametrize("cls", [CondensedReactionGraph, StereoCondensedReactionGraph])
+def test_reaction_connectivity_uses_bond_attributes_only(cls):
+    graph = cls()
+    graph.add_atom(0, "C")
+    graph.add_atom(1, "O")
+    graph.add_formed_bond(0, 1)
+    annotated = graph.copy()
+    annotated.set_atom_attribute(0, "reaction", Change.BROKEN)
+    assert hash(annotated.freeze()) == hash(graph.freeze())
+
+
+@pytest.mark.parametrize(
+    "cls",
+    [MolGraph, StereoMolGraph, CondensedReactionGraph, StereoCondensedReactionGraph],
+)
+def test_empty_graph_hash_is_deterministic(cls):
+    assert hash(cls().freeze()) == 0
 
 
 def _stereo_graph(smiles):

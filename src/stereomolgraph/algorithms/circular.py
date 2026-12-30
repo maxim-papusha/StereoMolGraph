@@ -29,39 +29,26 @@ def _numpy_int_tuple_hash(
     arr: np.ndarray[tuple[int, ...], np.dtype[np.int64]],
     out: None | np.ndarray[tuple[Literal[1], ...], np.dtype[np.int64]] = None,
 ) -> np.ndarray:
-    """
-    Mimics the python SipHash hashing function for tuples of integers
-    with numpy int64 arrays.
-
-    def SipHash(arr_slice):
-        h = 0x345678
-        mult = 1000003
-        length = len(arr_slice)
-        for i in range(1, length + 1):
-            h = (h ^ arr_slice[i-1]) * mult
-            mult += 82520 + 2 * (length - i)
-        return h + 97531
-    """
-    # overflow is an expected behavior in this case
+    """Hash integer tuples along the last axis using signed 64-bit arithmetic."""
     with np.errstate(over="ignore"):
-        arr_shape = arr.shape
-        length = arr_shape[-1]
-        if out is None:
-            output = np.full(arr_shape[:-1], 0x345678, dtype=np.int64)
-        else:
+        length = arr.shape[-1]
+        single = arr.ndim == 1
+        if out is not None:
             output = out
             output.fill(0x345678)
+        elif single:
+            output = np.int64(0x345678)
+        else:
+            output = np.full(arr.shape[:-1], 0x345678, dtype=np.int64)
 
-        n = 82518 + 2 * length
-        m = range(n, n - 2 * (length - 1), -2)
-        mults = itertools.accumulate(m, initial=1000003)
-
-        for idx, mult in enumerate(mults):
-            output ^= arr[..., idx]
+        mult = 1000003
+        for idx in range(length):
+            output ^= arr[idx] if single else arr[..., idx]
             output *= mult
+            mult += 82518 + 2 * (length - idx)
 
         output += 97531
-        return output
+        return np.asarray(output)
 
 
 def numpy_int_multiset_hash(
@@ -80,40 +67,43 @@ def label_hash(
     mg: MolGraph,
     atom_labels: Collection[str] = ("atom_type",),
 ) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
-    """Generates a hash for each atom based on choosen attributes.
+    """Generate deterministic labels from integer atom attributes.
 
     :param mg: MolGraph object containing the atoms.
-    :param atom_labels: Iterable of attribute names to use for hashing.
+    :param atom_labels: Attribute names to hash. Values must fit in a signed
+        64-bit integer. Missing values and ``None`` are distinct from zero.
     """
     if atom_labels == ("atom_type",):
-        atom_hash = mg.atom_types
-    else:
-        atom_hash = [
-            hash(
-                frozenset(
-                    (attr, mg.get_atom_attribute(atom, attr)) for attr in atom_labels
-                )
-            )
-            for atom in mg.atoms
-        ]
-    return np.array(atom_hash, dtype=np.int64)
+        return np.array(mg.atom_types, dtype=np.int64)
+
+    labels = frozenset(atom_labels)
+    # Pair each value with a presence flag so no integer is reserved for None.
+    values = np.zeros((mg.n_atoms, 2 * len(labels)), dtype=np.int64)
+    for column, name in enumerate(sorted(labels)):
+        for row, atom in enumerate(mg.atoms):
+            value = mg.get_atom_attribute(atom, name)
+            if value is None:
+                continue
+            if not isinstance(value, (int, np.integer)):
+                raise TypeError(f"Atom label {name!r} must be an integer")
+            values[row, 2 * column] = 1
+            values[row, 2 * column + 1] = int(value)
+    return _numpy_int_tuple_hash(values)
 
 
 def circular_generator(
     mg: MolGraph,
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
-    """Color refinement algorithm for MolGraph.
+    """Yield atom labels at each round of connectivity refinement (1-WL).
 
-    This algorithm refines the atom coloring based on their connectivity.
-    Identical to the Weisfeiler-Lehman (1-WL) algorithm.
-
-    :param mg: MolGraph object containing the atoms and their connectivity.
-    :param max_iter: Maximum number of iterations for refinement.
-        Default is None, which means it will run until convergence."""
+    Optional initial labels must follow graph atom order. The input array
+    is copied so independent refinements can reuse the same labels.
+    """
     n_atoms = len(mg.atoms)
     if atom_labels is not None:
         assert len(atom_labels) == n_atoms
+        atom_labels = atom_labels.copy()
 
     atom_hash = label_hash(mg, ("atom_type",)) if atom_labels is None else atom_labels
     atom_hash_view = atom_hash.view()
@@ -444,6 +434,9 @@ def _reaction_generator(
     atom_labels: None | np.ndarray[tuple[int], np.dtype[np.int64]] = None,
     max_iter: int | None = None,
 ) -> Iterator[np.ndarray[tuple[int], np.dtype[np.int64]]]:
+    if atom_labels is None:
+        atom_labels = label_hash(graph)
+
     if hasattr(graph, "atom_stereo_changes") and hasattr(graph, "bond_stereo_changes"):
         ts = cast("StereoCondensedReactionGraph", graph).ts(
             infer_non_fleeting_stereo=False

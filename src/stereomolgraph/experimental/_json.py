@@ -37,7 +37,6 @@ STEREO_CLASSES: dict[str, type] = {
     "RigidBond13": RigidBond13,
     "RigidBond23": RigidBond23,
     "RigidBond33": RigidBond33,
-    "NonRotatableBond": RigidBond33,  # Name used through 0.0.21b.
 }
 
 
