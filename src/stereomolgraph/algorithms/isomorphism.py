@@ -4,10 +4,12 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
+import numpy as np
+
 from stereomolgraph.algorithms.circular import label_hash
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable, Iterable, Iterator
+    from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
     from typing import TypeVar
 
     import numpy as np
@@ -158,8 +160,8 @@ def _sanity_check_and_init(
     if stereo_change and not stereo:
         raise ValueError("Stereo change is only available for stereo graphs.")
 
-    g1_nbrhd = g1.neighbors
-    g2_nbrhd = g2.neighbors
+    g1_nbrhd = {a: g1.neighbors[a] for a in g1.atoms}
+    g2_nbrhd = {a: g2.neighbors[a] for a in g2.atoms}
 
     if not subgraph:
         if len(g1_nbrhd) != len(g2_nbrhd):
@@ -170,13 +172,18 @@ def _sanity_check_and_init(
         ):
             return None
 
-    elif len(g1_nbrhd) > len(g2_nbrhd):
-        return None
-    elif len(g1_nbrhd) == len(g2_nbrhd):
-        raise ValueError(
-            "Both graphs have the same number of atoms. "
-            "Do not use subgraph isomorphism in this case."
-        )
+    elif subgraph:
+        if len(g1_nbrhd) > len(g2_nbrhd):
+            ValueError("The second graph must be larger than the first one.")
+        elif len(g1_nbrhd) == len(g2_nbrhd):
+            raise ValueError(
+                "Both graphs have the same number of atoms. "
+                "Do not use subgraph isomorphism in this case."
+            )
+        elif Counter(len(nbr) for nbr in g1_nbrhd.values()) > Counter(
+            len(nbr) for nbr in g2_nbrhd.values()
+        ):
+            return None
 
     if atom_labels is None:
         g1_labels = {a: h for a, h in zip(g1.atoms, label_hash(g1))}
